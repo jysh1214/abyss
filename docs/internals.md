@@ -74,11 +74,38 @@ crates/abyss-tui          terminal UI
 examples/demo             test program with deliberate defects
 tests/e2e.sh              end-to-end checks over the demo
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
+tools/build-portable.sh   statically linked abyss binary, base instruction set on RISC-V
 ```
 
 Both plugin sources are embedded in the `abyss` binary and compiled on first use: the
 clang plugin with the host C++ compiler against the headers of the configured LLVM, the
 QEMU plugin against the emulator's `qemu-plugin.h`.
+
+## A binary to copy to other machines
+
+`cargo install` and `cargo build` link abyss against the C library of the machine that
+builds it, so the result needs that C library version or a newer one where it runs.
+`tools/build-portable.sh` builds a statically linked binary instead:
+
+```sh
+tools/build-portable.sh                                  # this machine's architecture
+tools/build-portable.sh riscv64 /path/to/riscv-prefix    # RISC-V, cross-compiled
+```
+
+- **No shared libraries are needed where it runs**, only a Linux kernel for that
+  architecture. SQLite is compiled in.
+- **The RISC-V binary uses the base instruction set only: RV64GC.** That is what the Rust
+  target `riscv64gc` means, and the bundled C code is compiled with `-march=rv64gc`. The
+  instruction set is a property of the target, not of the optimization level, so the
+  binary is built optimized. It runs on any Linux-capable RISC-V machine, whatever
+  extensions that machine adds (vector, bit manipulation), and uses none of them.
+- **What abyss calls at run time is still taken from the machine it runs on:** clang and
+  a C++ compiler for the plugin, GDB, `perf`. Reading a report, disassembly, pseudo-C and
+  the terminal UI need none of them.
+
+This is about the abyss binary itself. The programs abyss analyses are built with
+whatever `-march` their own build uses; see docs/limits.md for what the disassembler
+decodes.
 
 ## LLVM versions
 

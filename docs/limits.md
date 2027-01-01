@@ -34,8 +34,10 @@ tool at the moment they matter; they are collected here so they can be read in a
   pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
   running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.
 - Cross-building for x86-64 from a RISC-V host is not supported.
-- The disassembler does not decode the V (vector) extension; such instructions appear as
-  raw words.
+- The disassembler and decompiler know RV64GC (I, M, A, F, D, C, Zicsr, Zifencei). A
+  program built for more than that, such as the vector or bit-manipulation extensions of
+  the RVA22 and RVA23 profiles, still gets indexed, run and profiled, but those
+  instructions appear as raw words in the disassembly and as `__asm` in pseudo-C.
 
 ## Profiles
 
