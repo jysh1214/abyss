@@ -21,7 +21,8 @@ Targets: x86-64 and riscv64 Linux programs.
 ## Requirements
 
 - Rust (to build abyss) and a C++ compiler (to build the plugin on first use).
-- An LLVM 23.1 installation that includes headers and `llvm-config` next to `clang`.
+- An LLVM 22.1 or 23.1 installation (`abyss --supported-clang`) that includes headers
+  and `llvm-config` next to `clang`.
   The plugin is compiled against it once per LLVM version and cached under
   `~/.cache/abyss`. For the `lto` variant the installation needs `ld.lld`; for `asan`
   and `tsan` it needs compiler-rt for the target.

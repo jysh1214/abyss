@@ -60,11 +60,16 @@ const AFTER: &str = "Typical session:
 Every listing is bounded (--limit, --offset) and says how many rows were left out.
 --json gives machine-readable output. `abyss schema` and `abyss query` expose the SQLite report.";
 
-/// `abyss --version`: the tool's version and the clang it works with.
-const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (clang/LLVM 23.1; see --supported-clang)");
+/// `abyss --version`: the tool's version and the clang versions it works with.
+fn version_text() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| {
+        format!("{} (clang/LLVM {}; see --supported-clang)", env!("CARGO_PKG_VERSION"), toolchain::supported_text())
+    })
+}
 
 #[derive(Parser)]
-#[command(name = "abyss", version = VERSION, about = ABOUT, after_help = AFTER, disable_version_flag = true)]
+#[command(name = "abyss", version = version_text(), about = ABOUT, after_help = AFTER, disable_version_flag = true)]
 struct Cli {
     /// Project directory (default: nearest ancestor with .abyss)
     #[arg(short = 'C', long = "dir", global = true, value_name = "DIR")]

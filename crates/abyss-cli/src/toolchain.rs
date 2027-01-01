@@ -12,7 +12,10 @@ const PLUGIN_SOURCE: &str = include_str!("../../../plugin/abyss_plugin.cpp");
 /// LLVM release series the plugin source is written for, with the exact releases it has
 /// been built and run against. Supporting a new series means porting
 /// `plugin/abyss_plugin.cpp` to its C++ API and adding it here.
-pub const SUPPORTED_LLVM: &[(&str, &[&str])] = &[("23.1", &["23.1.0"])];
+///
+/// The list holds the most recent three to five series; older ones are dropped (see
+/// docs/internals.md). `tests/matrix.sh` runs the end-to-end checks against each.
+pub const SUPPORTED_LLVM: &[(&str, &[&str])] = &[("22.1", &["22.1.6"]), ("23.1", &["23.1.0"])];
 
 /// True if `version` (as `clang --version` prints it, e.g. `23.1.0`) is in a supported series.
 pub fn is_supported(version: &str) -> bool {
@@ -196,9 +199,17 @@ mod tests {
     fn supported_versions_are_matched_by_series() {
         assert!(is_supported("23.1.0"));
         assert!(is_supported("23.1.7"));
+        assert!(is_supported("22.1.6"));
+        assert!(is_supported("22.1.1"), "every patch release of a series counts");
         assert!(!is_supported("23.10.0"), "23.10 is not in the 23.1 series");
-        assert!(!is_supported("22.1.6"));
-        assert!(!is_supported("23.0.0git"));
-        assert_eq!(supported_text(), "23.1");
+        assert!(!is_supported("21.1.8"));
+        assert!(!is_supported("23.0.0git"), "a development snapshot is not a release series");
+        assert_eq!(supported_text(), "22.1, 23.1");
+        // Oldest first, so the list reads like the support window.
+        let series: Vec<&str> = SUPPORTED_LLVM.iter().map(|(s, _)| *s).collect();
+        let mut sorted = series.clone();
+        sorted.sort_by_key(|s| s.split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>());
+        assert_eq!(series, sorted);
+        assert!((1..=5).contains(&series.len()), "the support window is at most five series");
     }
 }

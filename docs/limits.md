@@ -5,8 +5,9 @@ tool at the moment they matter; they are collected here so they can be read in a
 
 ## Toolchain
 
-- The compiler plugin is written for LLVM 23.1 (`abyss --supported-clang`). Against
-  another version it may not compile or load.
+- The compiler plugin supports the LLVM release series that `abyss --supported-clang`
+  lists (22.1 and 23.1 now). Against another version, including a vendor fork or a
+  development snapshot, it may not compile or load; abyss tries and reports the errors.
 - The project is compiled with that clang. There is no GCC support; a binary built by
   another compiler can only be indexed (`abyss index`), which gives no compiler facts.
 

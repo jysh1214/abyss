@@ -37,7 +37,7 @@ The build files do not change. Wrap the command you already use:
 
 ```sh
 cd your-project
-abyss init --clang /path/to/llvm-23.1/bin/clang     # once per project
+abyss init --clang /path/to/llvm/bin/clang          # once per project; see abyss --supported-clang
 
 abyss build -- make -j8 BUILD={build}               # plain variant
 abyss build -V asan -- make -j8 BUILD={build}

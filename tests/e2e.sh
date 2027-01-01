@@ -2,7 +2,7 @@
 # End-to-end check: builds the demo project in a scratch directory in several variants
 # and asserts on what abyss reports. Exits non-zero if any check fails.
 #
-#   ABYSS_CLANG=/path/to/llvm-23.1/bin/clang tests/e2e.sh
+#   ABYSS_CLANG=/path/to/llvm/bin/clang tests/e2e.sh
 #   ABYSS_RISCV_TOOLCHAIN=/path/to/riscv-prefix   adds the riscv64 checks
 #   ABYSS=/path/to/abyss                          binary under test (default: target/debug/abyss)
 #
@@ -11,7 +11,7 @@ set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 abyss=${ABYSS:-$here/target/debug/abyss}
-clang=${ABYSS_CLANG:?set ABYSS_CLANG to the clang 23.1 driver}
+clang=${ABYSS_CLANG:?set ABYSS_CLANG to the clang driver to test with}
 riscv=${ABYSS_RISCV_TOOLCHAIN:-}
 [ -x "$abyss" ] || { echo "no abyss binary at $abyss (cargo build -p abyss-cli)"; exit 2; }
 

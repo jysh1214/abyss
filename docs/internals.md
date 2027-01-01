@@ -80,30 +80,64 @@ Both plugin sources are embedded in the `abyss` binary and compiled on first use
 clang plugin with the host C++ compiler against the headers of the configured LLVM, the
 QEMU plugin against the emulator's `qemu-plugin.h`.
 
-## Supporting another LLVM version
+## LLVM versions
 
-`plugin/abyss_plugin.cpp` is the only code that follows LLVM's C++ API.
+abyss supports the most recent three to five LLVM release series and drops older ones.
+`abyss --supported-clang` prints the list; it lives in one place, `SUPPORTED_LLVM` in
+`crates/abyss-cli/src/toolchain.rs`.
 
-1. Build it against the new install: `plugin/build.sh /path/to/llvm-prefix`. Fix what
-   the API changed.
-2. Note that clang may run with an IO sandbox that aborts on LLVM's own file functions;
+- **The unit is a release series** (22.1, 23.1): its patch releases share one C++ API.
+- **One plugin source for all of them.** `plugin/abyss_plugin.cpp` is compiled on the
+  user's machine against the LLVM they have, so nothing is shipped per version and the
+  cost of a version is keeping that one file compiling and tested.
+- **Differences go in one place.** When two supported versions need different code, put
+  the difference in `plugin/compat.h` (create it then; embed it next to the plugin source
+  in `toolchain.rs`) behind a small function or macro, say which versions each side is
+  for, and keep `abyss_plugin.cpp` free of version checks. Prefer asking whether a header
+  or declaration exists (`__has_include`) over comparing version numbers: a vendor fork
+  or a development snapshot has a version number that does not pin its API.
+- **One output format.** Every version writes the same fragment format (`"v"` in the
+  first line of each fragment). A fact one version cannot provide is left out of the
+  record, which the indexer stores as empty; the format is not forked per version.
+- **The matrix is the proof.** `tests/matrix.sh <llvm-prefix>...` builds the plugin and
+  runs the end-to-end checks against each install. A series is in the list only if the
+  matrix passes for it. Keep the end-to-end assertions to facts that hold for every
+  version; optimizer decisions change between releases.
+
+What else changes with the LLVM version, and is only caught by the matrix: the text of
+optimization remarks and sanitizer reports, the SARIF the analyzer writes, and the code
+the optimizer produces (which is what the decompiler sees).
+
+### Adding a version
+
+1. `plugin/build.sh /path/to/llvm-prefix` and fix what the API changed, in `compat.h`.
+   Note that clang may run with an IO sandbox that aborts on LLVM's own file functions;
    the plugin writes its output through libc for that reason. Keep it that way.
-3. Add the release series to `SUPPORTED_LLVM` in `crates/abyss-cli/src/toolchain.rs`.
-   That one list feeds `abyss --supported-clang`, `abyss --version` and `abyss doctor`.
-4. Run `tests/e2e.sh` with `ABYSS_CLANG` pointing at the new clang.
-5. For RISC-V sanitizer variants, run `tools/riscv64-compiler-rt.sh` for the new install.
+2. Run `tests/matrix.sh` with the new install and the latest patch release of every
+   series already supported.
+3. Add the series to `SUPPORTED_LLVM`, with the release it was tested with.
+4. For RISC-V sanitizer variants, run `tools/riscv64-compiler-rt.sh` for the new install.
 
-The fragment format is versioned (`"v"` in each fragment's first line); the indexer
-refuses fragments of a format it does not know.
+### Dropping a version
+
+1. Tag the last commit that supports it, for example `last-llvm-21`, so that someone who
+   cannot move has a fixed point. Nothing is fixed there afterwards.
+2. Remove the series from `SUPPORTED_LLVM`.
+3. Delete what `compat.h` keeps only for it.
+
+The fragment format is versioned; the indexer refuses fragments of a format it does not
+know.
 
 ## Tests
 
 ```sh
 cargo test --workspace
 
-ABYSS_CLANG=/path/to/llvm-23.1/bin/clang \
+ABYSS_CLANG=/path/to/llvm/bin/clang \
 ABYSS_RISCV_TOOLCHAIN=/path/to/riscv-prefix \
 tests/e2e.sh
+
+tests/matrix.sh /path/to/llvm-22.1.6 /path/to/llvm-23.1.0     # every supported version
 ```
 
 `tests/e2e.sh` copies `examples/demo` to a scratch directory, builds it in several
