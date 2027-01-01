@@ -64,7 +64,8 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
     let mut argv = vec![resolved.program.to_string_lossy().to_string()];
     argv.extend(args.command[1..].iter().cloned());
     let started = now();
-    let exe_path = resolved.program.to_string_lossy().to_string();
+    // Samples name the file the kernel mapped, which is the link's target.
+    let exe_path = resolved.real_path.to_string_lossy().to_string();
 
     let (run_id, stats, how) = if sampler == "perf" {
         let perf = crate::toolchain::which("perf").ok_or_else(|| anyhow!("perf is not installed; use --sampler gdb"))?;
@@ -230,8 +231,11 @@ pub fn import(project: &Project, out: &Out, revision: Option<&str>, variant: Opt
     }
     // Paths on the target differ from paths here: --map TARGET=LOCAL rewrites them, and
     // the program's own name is matched automatically.
-    let exe_path = resolved.program.to_string_lossy().to_string();
-    let exe_name = resolved.program.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let exe_path = resolved.real_path.to_string_lossy().to_string();
+    // The target machine may know the program under either name: the one it was started
+    // by, or the file a link by that name points to.
+    let name_of = |p: &Path| p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let exe_names = [name_of(&resolved.real_path), name_of(&resolved.program)];
     let maps: Vec<(String, String)> = map
         .iter()
         .map(|m| m.split_once('=').map(|(a, b)| (a.to_string(), b.to_string())).ok_or_else(|| anyhow!("--map expects TARGET_PATH=LOCAL_PATH, got `{m}`")))
@@ -239,13 +243,13 @@ pub fn import(project: &Project, out: &Out, revision: Option<&str>, variant: Opt
     for mapping in &mut parsed.mappings {
         if let Some((_, local)) = maps.iter().find(|(target, _)| *target == mapping.path) {
             mapping.path = local.clone();
-        } else if Path::new(&mapping.path).file_name().and_then(|n| n.to_str()) == Some(exe_name.as_str()) {
+        } else if exe_names.contains(&name_of(Path::new(&mapping.path))) {
             mapping.path = exe_path.clone();
         }
     }
     let located = abyss_prof::locate(&parsed);
     let outcome = RunOutcome { status: "exited".into(), ..Default::default() };
-    let argv = vec![exe_path.clone()];
+    let argv = vec![resolved.program.to_string_lossy().to_string()];
     let note = Some(format!("imported from {}", script.display()));
     let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "perf", &argv, &std::env::current_dir()?, now(), &outcome, note)?;
     let stats = abyss_prof::store(&db, run_id, (&exe_path, resolved.binary_id), &located)?;

@@ -103,6 +103,9 @@ Details that matter for real workloads:
 - **Program name.** `app` is looked up among the variant's binaries. If two binaries of
   a variant share a name, give enough of the path to tell them apart (`tools/app`). A
   path to an indexed binary selects that binary's variant by itself.
+- **Symbolic links.** A program given as a path through a symbolic link is started by
+  that path, so it sees the name and location you used; abyss recognises the binary by
+  the file the link points to.
 - **Working directory.** The program runs in the directory you call abyss from, so
   relative input paths mean what they usually mean. Outside the project tree, add
   `-C <project>`.

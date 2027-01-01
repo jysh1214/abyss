@@ -25,7 +25,14 @@ pub struct RunArgs {
 pub struct Resolved {
     pub scope: Scope,
     pub binary_id: i64,
+    /// What to execute: the path as the user gave it, made absolute but with symbolic
+    /// links left alone. A program started through a link must see the link's name and
+    /// location (its `argv[0]`, files it looks for next to itself), not the link's target.
     pub program: PathBuf,
+    /// The file that path leads to, with symbolic links resolved. This is the name the
+    /// binary has in the report and the name the kernel gives it (perf, /proc maps), so
+    /// index lookups and profile module matching use this one, never `program`.
+    pub real_path: PathBuf,
 }
 
 /// Work out which indexed binary a command line refers to.
@@ -38,6 +45,7 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
     let as_path = Path::new(program);
     if as_path.is_file() {
         let path = as_path.canonicalize()?;
+        let given = std::path::absolute(as_path)?;
         let path_text = path.to_string_lossy().to_string();
         let image = abyss_elf::Image::load(&path)?;
         let known = db.query(
@@ -55,7 +63,7 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
                 eprintln!("abyss: {} changed since it was indexed; indexing it again", project.short(&path_text));
                 binary_id = abyss_index::index_binary(db, Some(scope.variant_id), &path)?.binary_id;
             }
-            return Ok(Resolved { scope, binary_id, program: path });
+            return Ok(Resolved { scope, binary_id, program: given, real_path: path });
         }
         // Not indexed yet: put it in the requested variant (default plain).
         let spec = VariantSpec::parse(variant.unwrap_or("plain"))?;
@@ -64,7 +72,7 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
         let variant_id = db.ensure_variant(revision_id, &spec.name, spec.kind.name(), spec.target.name(), "")?;
         let stats = abyss_index::index_binary(db, Some(variant_id), &path)?;
         let scope = views::resolve_scope(db, Some(&label), Some(&spec.name))?;
-        return Ok(Resolved { scope, binary_id: stats.binary_id, program: path });
+        return Ok(Resolved { scope, binary_id: stats.binary_id, program: given, real_path: path });
     }
     let scope = views::resolve_scope(db, revision, variant)?;
     let binary = views::resolve_binary(db, &scope, Some(program)).map_err(|_| {
@@ -76,7 +84,9 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
     if !Path::new(&binary.path).is_file() {
         bail!("{} no longer exists; rebuild the variant", binary.path);
     }
-    Ok(Resolved { scope, binary_id: binary.id, program: PathBuf::from(binary.path) })
+    // Named rather than given as a path: the indexed file is the only path there is.
+    let path = PathBuf::from(binary.path);
+    Ok(Resolved { scope, binary_id: binary.id, program: path.clone(), real_path: path })
 }
 
 /// True when programs of this variant cannot run directly on this machine.
@@ -359,4 +369,53 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
     }
     let _ = project;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small ELF executable for this machine, if the usual one exists.
+    fn any_elf() -> Option<PathBuf> {
+        ["/bin/true", "/usr/bin/true"].iter().map(PathBuf::from).find(|p| abyss_elf::Image::load(p).is_ok())
+    }
+
+    #[test]
+    fn a_symlink_is_run_under_its_own_name_and_indexed_under_its_target() {
+        let Some(elf) = any_elf() else { return };
+        let dir = std::env::temp_dir().join(format!("abyss-resolve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let real = dir.join("bin").join("tool-1.2");
+        std::fs::copy(&elf, &real).unwrap();
+        let link = dir.join("tool");
+        std::os::unix::fs::symlink("bin/tool-1.2", &link).unwrap();
+
+        let project = Project::find_or_create(Some(&dir)).unwrap();
+        let db = project.open_db().unwrap();
+
+        // Through the link: executed as the link, known in the report as the real file.
+        let r = resolve_program(&project, &db, Some("r1"), None, link.to_str().unwrap()).unwrap();
+        assert_eq!(r.program, link);
+        assert_eq!(r.real_path, real);
+        let stored = db.scalar_text("SELECT path FROM binary WHERE id = ?1", &[int(r.binary_id)]).unwrap().unwrap();
+        assert_eq!(stored, real.to_string_lossy());
+
+        // The link and its target are the same binary in the report, not two.
+        let direct = resolve_program(&project, &db, Some("r1"), None, real.to_str().unwrap()).unwrap();
+        assert_eq!(direct.binary_id, r.binary_id);
+        assert_eq!(direct.program, real);
+
+        // A path with `..` is made absolute but otherwise left as it was typed.
+        let dotted = format!("{}/bin/../tool", dir.display());
+        let d = resolve_program(&project, &db, Some("r1"), None, &dotted).unwrap();
+        assert_eq!(d.program, PathBuf::from(&dotted));
+        assert_eq!((d.real_path.clone(), d.binary_id), (real.clone(), r.binary_id));
+
+        // By name there is no path from the user: the indexed file is run.
+        let named = resolve_program(&project, &db, Some("r1"), None, "tool-1.2").unwrap();
+        assert_eq!((named.program.clone(), named.real_path.clone()), (real.clone(), real.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

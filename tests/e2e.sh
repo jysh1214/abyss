@@ -90,6 +90,10 @@ run "run crash" "$abyss" run -- demo crash;          has 'killed by SIGSEGV'; ha
 run "run probe" "$abyss" run --probe 'vec_push: v->len, v->cap if v->len == v->cap' --probe 'nosuch.c:9: x' -- demo dot 100
 has 'exited with status 0'; has '10 hits'; has 'not placed'
 run "run timeout" "$abyss" run --timeout 0.5 -- demo dot 9000000; has 'hang +timeout'
+# A program started through a symbolic link keeps the link's name, and is still recognised.
+ln -s .abyss/variants/plain/build/demo demo-link
+run "run via symlink" "$abyss" run -- ./demo-link shapes; has 'run [0-9]+ \(plain\): exited with status 0'
+run "symlink argv" "$abyss" --json runs --limit 1;         has 'demo-link.*shapes'
 run runs "$abyss" runs;                              has 'timeout'; has 'signaled'
 run "runs show" "$abyss" runs show 2;                has 'loaded modules'; has 'libc'
 
