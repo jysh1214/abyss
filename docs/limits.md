@@ -1,0 +1,77 @@
+# Limits
+
+What abyss does not do, or does only approximately. Most of these are also said by the
+tool at the moment they matter; they are collected here so they can be read in advance.
+
+## Toolchain
+
+- The compiler plugin is written for LLVM 23.1 (`abyss --supported-clang`). Against
+  another version it may not compile or load.
+- The project is compiled with that clang. There is no GCC support; a binary built by
+  another compiler can only be indexed (`abyss index`), which gives no compiler facts.
+
+## Runs
+
+- `abyss run` starts one program. A script or test runner that launches several programs
+  is not followed into its children.
+- LeakSanitizer is off, because it cannot work under a debugger. On RISC-V under QEMU it
+  would not work without a debugger either.
+- A crash shows where damage was noticed, not where it was done. When the program counter
+  is outside every module, abyss says so instead of printing a stack; the asan variant
+  usually shows the cause.
+- UBSan findings get the local variables of the faulting frame for the first 20 reports
+  of a run only.
+
+## RISC-V
+
+- On an x86-64 host, RISC-V programs run in QEMU user mode behind its gdbstub. That stub
+  cannot interrupt a running program, so a hang is recorded without a stack and
+  `dbg interrupt` is unavailable.
+- Sanitizer variants need compiler-rt for riscv64 in the LLVM install
+  (`tools/riscv64-compiler-rt.sh`). ASan, UBSan and TSan then work under QEMU.
+- On a RISC-V host: abyss itself builds for riscv64, and reading a report, disassembly,
+  pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
+  running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.
+- Cross-building for x86-64 from a RISC-V host is not supported.
+- The disassembler does not decode the V (vector) extension; such instructions appear as
+  raw words.
+
+## Profiles
+
+- `perf` profiles are user-space only and use frame pointers. Frames inside stripped
+  system libraries appear as `[libc.so.6]`.
+- A profile taken under QEMU counts guest instructions. It is exact and repeatable, and
+  says nothing about caches, pipelines or wall-clock time; import one from hardware for
+  that. Its frame-pointer call chains can miss the caller of a leaf function that has no
+  frame of its own.
+- The GDB sampler (`--sampler gdb`) is slow and coarse; it exists for machines without
+  `perf`.
+
+## Static facts
+
+- The static analyzer runs once per compile in the plain variant only, and roughly
+  doubles the build time.
+- Optimization remarks are recorded for the plain variant only, and only for compiles of
+  one source into one object.
+- Struct padding is not computed for C++ classes with base classes or virtual functions.
+- Structs and functions defined in system headers are left out.
+
+## Decompiler
+
+- It is aimed at code built with debug info. Without it, the number of arguments of a
+  call and whether a function returns a value are guesses, and types are only widths.
+- Temporaries that hold pointers are typed `long`, so `a->data[i]` can print as
+  `*(double *)(v3 + v8)`.
+- About three in ten functions of a static C library keep `goto`s; code with debug info
+  fares better.
+- x87, AVX-512 and other instructions it has no semantics for appear as `__asm("...")`.
+  Packed SSE/AVX operations appear as named operations whose data flow is right but
+  whose meaning is not modelled.
+- Its warnings say where the output is imprecise; it is never meant to be compiled.
+
+## Terminal UI
+
+- Disassembly and debug info are loaded on the UI thread: the first code pane of a very
+  large binary blocks until that is done.
+- Shift with the arrow keys has to reach the program; a terminal or multiplexer that
+  takes those keys for itself leaves the preview pane without a scroll key.

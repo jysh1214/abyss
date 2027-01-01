@@ -1,0 +1,11 @@
+[package]
+name = "abyss-elf"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abyss-decomp = { version = "0.1.0", path = "../abyss-decomp" }
+anyhow = "1.0.106"
+cpp_demangle = "0.6.0"
+gimli = "0.34.1"
+object = "0.41.1"

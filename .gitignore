@@ -1,0 +1,5 @@
+/target
+.abyss/
+*.o
+plugin/build/
+/target-*

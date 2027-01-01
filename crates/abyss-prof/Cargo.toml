@@ -1,0 +1,10 @@
+[package]
+name = "abyss-prof"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abyss-db = { version = "0.1.0", path = "../abyss-db" }
+abyss-elf = { version = "0.1.0", path = "../abyss-elf" }
+abyss-index = { version = "0.1.0", path = "../abyss-index" }
+anyhow = "1.0.106"

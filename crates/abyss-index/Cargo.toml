@@ -1,0 +1,11 @@
+[package]
+name = "abyss-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abyss-db = { version = "0.1.0", path = "../abyss-db" }
+abyss-decomp = { version = "0.1.0", path = "../abyss-decomp" }
+abyss-elf = { version = "0.1.0", path = "../abyss-elf" }
+anyhow = "1.0.106"
+serde_json = "1.0.158"

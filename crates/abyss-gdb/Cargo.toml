@@ -1,0 +1,10 @@
+[package]
+name = "abyss-gdb"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abyss-db = { version = "0.1.0", path = "../abyss-db" }
+anyhow = "1.0.106"
+libc = "0.2.192"
+serde_json = "1.0.158"

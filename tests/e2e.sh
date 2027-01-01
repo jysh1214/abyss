@@ -1,0 +1,172 @@
+#!/bin/sh
+# End-to-end check: builds the demo project in a scratch directory in several variants
+# and asserts on what abyss reports. Exits non-zero if any check fails.
+#
+#   ABYSS_CLANG=/path/to/llvm-23.1/bin/clang tests/e2e.sh
+#   ABYSS_RISCV_TOOLCHAIN=/path/to/riscv-prefix   adds the riscv64 checks
+#   ABYSS=/path/to/abyss                          binary under test (default: target/debug/abyss)
+#
+# Needs gdb. perf is optional (the profile checks are skipped without it).
+set -u
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+abyss=${ABYSS:-$here/target/debug/abyss}
+clang=${ABYSS_CLANG:?set ABYSS_CLANG to the clang 23.1 driver}
+riscv=${ABYSS_RISCV_TOOLCHAIN:-}
+[ -x "$abyss" ] || { echo "no abyss binary at $abyss (cargo build -p abyss-cli)"; exit 2; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e.XXXXXX")
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; rm -rf "$work"' EXIT
+cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
+cd "$work" || exit 2
+
+pass=0
+fail=0
+out=""
+
+# run NAME CMD...: run a command, keep its output for the `has` checks that follow.
+run() {
+    name=$1
+    shift
+    out=$("$@" 2>&1)
+    status=$?
+    current=$name
+}
+
+# has PATTERN: the last output must match the extended regular expression.
+has() {
+    if printf '%s\n' "$out" | grep -Eq -- "$1"; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL [$current] expected /$1/ in:"
+        printf '%s\n' "$out" | head -25 | sed 's/^/    /'
+    fi
+}
+
+ok() {
+    if [ "$status" -eq 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [$current] exit status $status"; printf '%s\n' "$out" | head -15 | sed 's/^/    /'; fi
+}
+
+if [ -n "$riscv" ]; then
+    run init "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+else
+    run init "$abyss" init --clang "$clang"
+fi
+ok; has 'ok +clang'; has 'ok +plugin'
+
+# ---- plain: compiler facts, remarks, static analysis
+run "build plain" "$abyss" build -- make -s 'BUILD={build}'
+ok; has 'indexed .*demo'; has 'static analyzer findings: 2'; has 'optimization remarks: [0-9]+'
+run status "$abyss" status;                          has 'plain +x86_64'
+run "fn list" "$abyss" fn list --sort findings;      has 'parse_level'; has 'vec_dot'
+run "fn show" "$abyss" fn show vec_norm
+has 'double vec_norm\(const struct vec \*v\)'; has 'vec_dot +direct +[0-9]+ +inlined'; has 'loop not vectorized'
+run findings "$abyss" findings;                      has 'static +core.NullDereference'; has 'util.c:[0-9]+'
+run finding "$abyss" finding 1;                      has 'path +[0-9]+'
+run remarks "$abyss" remarks --kind missed --fn vec_dot; has 'loop-vectorize'
+run records "$abyss" records;                        has 'shape +struct +40 +8 +16'
+run record "$abyss" record shape;                    has 'visible'; has 'enum shape_kind'
+run calls "$abyss" calls total_area;                 has 'shape_area'
+run callers "$abyss" calls vec_dot --callers;        has 'vec_norm'
+run src "$abyss" src vec.c:35;                       has 'sum \+= a->data\[i\]'; has 'vec_dot'
+run what "$abyss" what "$("$abyss" --json fn list --grep vec_dot | sed -n 's/.*"addr":"\(0x[0-9a-f]*\)".*/\1/p' | head -1)"
+has 'vec_dot'
+run dis "$abyss" dis vec_dot;                        has 'mulsd'; has '; vec.c:35'
+run cfg "$abyss" cfg vec_dot;                        has 'basic blocks'
+run dec "$abyss" dec vec_dot
+ok; has 'double vec_dot\(const struct vec \*a, const struct vec \*b\)'; has 'a->len'; has 'return sum;'
+run "dec fields" "$abyss" dec shape_area;            has 's->visible'; has 's->kind'
+run "dec ub" "$abyss" dec parse_level;               has 'strtol\(text, &end, 10\)'
+run query "$abyss" query 'SELECT count(*) AS n FROM src_function'; has '^ *26$'
+run schema "$abyss" schema;                          has 'finding_frame'
+run "tui frame" "$abyss" tui --dump --size 120x30;   ok; has 'Functions'; has 'vec_dot'; has 'q quit'
+run "tui finding" "$abyss" tui --dump --keys "2 enter" --size 120x40; has 'core.NullDereference'; has 'path'
+run json "$abyss" --json fn list --limit 2;          has '"more":[0-9]+'
+run "bounded" "$abyss" fn list --limit 3;            has 'more rows'
+
+# ---- runs under gdb
+run "run crash" "$abyss" run -- demo crash;          has 'killed by SIGSEGV'; has 'crash +SIGSEGV'; has 'asan variant'
+run "run probe" "$abyss" run --probe 'vec_push: v->len, v->cap if v->len == v->cap' --probe 'nosuch.c:9: x' -- demo dot 100
+has 'exited with status 0'; has '10 hits'; has 'not placed'
+run "run timeout" "$abyss" run --timeout 0.5 -- demo dot 9000000; has 'hang +timeout'
+run runs "$abyss" runs;                              has 'timeout'; has 'signaled'
+run "runs show" "$abyss" runs show 2;                has 'loaded modules'; has 'libc'
+
+# ---- asan: same sources, memory and UB findings with stacks and locals
+run "build asan" "$abyss" build -V asan -- make -s 'BUILD={build}'
+ok; has 'variant asan'
+run "asan overflow" "$abyss" run -V asan -- demo overflow
+has 'sanitizer report'; has 'heap-buffer-overflow +copy_label'
+run "asan crash" "$abyss" run -V asan -- demo crash; has 'stack-buffer-overflow +first_negative'
+run "ubsan" "$abyss" run -V asan -- demo shift;      has 'invalid-shift-exponent'; has 'signed-integer-overflow'
+id=$("$abyss" --json findings --facet asan --fn copy_label | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -1)
+run "asan finding" "$abyss" finding "${id:-0}"
+has 'access +[0-9]+ +copy_label'; has 'allocated +[0-9]+'; has 'locals +[0-9]+'
+run "fn findings" "$abyss" fn show copy_label;       has 'asan +heap-buffer-overflow'
+
+# ---- lto: whole-program facts
+run "build lto" "$abyss" build -V lto -- make -s 'BUILD={build}'
+ok; has '[0-9]+ functions after LTO'
+run "lto calls" "$abyss" -V lto calls main --source ir-lto; has 'printf'
+run "lto static" "$abyss" -V lto bins;               has ' 1 +1 '
+
+# ---- profile
+if command -v perf >/dev/null 2>&1; then
+    run "prof record" "$abyss" prof record -- demo dot 300000
+    if printf '%s' "$out" | grep -q 'could not open a sampling event'; then
+        echo "skip: perf cannot sample here"
+    else
+        has 'samples'; has 'vec_dot'
+        run "prof lines" "$abyss" prof lines vec_dot;   has 'vec.c'
+        run "prof callers" "$abyss" prof callers vec_dot; has 'main'
+        run "dis samples" "$abyss" dis vec_dot;         has 'samples column'
+    fi
+else
+    echo "skip: perf not installed"
+fi
+run "prof gdb" "$abyss" prof record --sampler gdb --interval 10 -- demo dot 1500000; has 'gdb sampler'; has 'vec_'
+
+# ---- debug session
+run "dbg start" "$abyss" dbg start -- demo shapes;   has 'session s1 started'; has 'main at .*main.c'
+run "dbg break" "$abyss" dbg break shape_area;       has 'breakpoint 2'
+run "dbg continue" "$abyss" dbg continue;            has 'shape_area at .*shape.c'
+run "dbg print" "$abyss" dbg print 's->kind';        has 'SHAPE_CIRCLE'
+run "dbg bt" "$abyss" dbg bt;                        has '#0 +shape_area'; has 'main at'
+run "dbg bad" "$abyss" dbg print nosuchvar;          has 'error:'
+run "dbg stop" "$abyss" dbg stop;                    has 'session ended'
+run "dbg gone" "$abyss" dbg next;                    has 'no debug session|session has ended'
+
+# ---- riscv64
+if [ -n "$riscv" ]; then
+    run "build riscv" "$abyss" build -V plain@riscv64 -- make -s 'BUILD={build}'
+    ok; has 'variant plain@riscv64'
+    run "riscv bins" "$abyss" -V plain@riscv64 bins;             has 'riscv64'
+    run "riscv dis" "$abyss" -V plain@riscv64 dis vec_dot;       has 'fmul|fmadd'; has '; vec.c:35'
+    run "riscv dec" "$abyss" -V plain@riscv64 dec vec_dot
+    ok; has 'double vec_dot\(const struct vec \*a, const struct vec \*b\)'; has 'b->len'; has 'return sum;'
+    run "riscv run" "$abyss" run -V plain@riscv64 --probe 'shape_area: s->kind' -- demo shapes
+    has 'exited with status 0'; has 'SHAPE_RECT'
+    run "riscv prof" "$abyss" prof record -V plain@riscv64 -- demo dot 100000; has 'qemu plugin'; has 'vec_dot'
+    run "build riscv lto" "$abyss" build -V lto@riscv64 -- make -s 'BUILD={build}'
+    ok; has 'functions after LTO'
+    # Sanitizers for riscv64 need compiler-rt for that target in the LLVM install
+    # (tools/riscv64-compiler-rt.sh adds it).
+    if "$abyss" doctor | grep -Eq 'ok +sanitizer runtime \(riscv64\)'; then
+        run "build riscv asan" "$abyss" build -V asan@riscv64 -- make -s 'BUILD={build}'
+        ok; has 'variant asan@riscv64'
+        run "riscv asan" "$abyss" run -V asan@riscv64 -- demo overflow
+        has 'sanitizer report'; has 'heap-buffer-overflow +copy_label'
+        run "riscv asan stack" "$abyss" run -V asan@riscv64 -- demo crash; has 'stack-buffer-overflow +first_negative'
+        run "riscv ubsan" "$abyss" run -V asan@riscv64 -- demo shift;      has 'invalid-shift-exponent'
+        run "riscv libc frames" "$abyss" query "SELECT function FROM finding_frame WHERE function LIKE '__libc_start%' AND finding_id IN (SELECT f.id FROM finding f JOIN variant v ON v.id = f.variant_id WHERE v.name = 'asan@riscv64')"
+        has '__libc_start'
+    else
+        echo "skip: riscv64 sanitizers (no compiler-rt for riscv64 in the LLVM install)"
+    fi
+else
+    echo "skip: riscv64 (set ABYSS_RISCV_TOOLCHAIN)"
+fi
+
+echo "$pass checks passed, $fail failed"
+[ "$fail" -eq 0 ]

@@ -1,0 +1,593 @@
+//! Lifting driver shared by both architectures: turns the CFG of decoded instructions
+//! into IR blocks with `Get`/`Set` register accesses.
+
+use crate::cfg::{Cfg, End};
+use crate::dis::{Dec, Raw, Texter};
+use crate::ir::*;
+use crate::types::*;
+use crate::{Arch, Context};
+use std::collections::HashMap;
+
+/// Calling-convention facts the lifter and later passes need.
+pub(crate) struct Abi {
+    pub sp: u32,
+    pub int_args: &'static [u32],
+    pub fp_args: &'static [u32],
+    pub ret: u32,
+    pub fret: u32,
+    pub caller_saved: &'static [u32],
+    pub caller_saved_fp: &'static [u32],
+    pub callee_saved: &'static [u32],
+    /// Offset of the CFA from the entry stack pointer.
+    pub cfa_off: i64,
+    /// Offset from the stack pointer at a call to the first stack argument.
+    pub has_flags: bool,
+}
+
+const X86_ABI: Abi = Abi {
+    sp: 4,
+    int_args: &[7, 6, 2, 1, 8, 9],
+    fp_args: &[0, 1, 2, 3, 4, 5, 6, 7],
+    ret: 0,
+    fret: 0,
+    caller_saved: &[0, 1, 2, 6, 7, 8, 9, 10, 11],
+    caller_saved_fp: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    callee_saved: &[3, 5, 12, 13, 14, 15],
+    cfa_off: 8,
+    has_flags: true,
+};
+
+const RV_ABI: Abi = Abi {
+    sp: 2,
+    int_args: &[10, 11, 12, 13, 14, 15, 16, 17],
+    fp_args: &[10, 11, 12, 13, 14, 15, 16, 17],
+    ret: 10,
+    fret: 10,
+    caller_saved: &[1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31],
+    caller_saved_fp: &[
+        0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31,
+    ],
+    callee_saved: &[8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+    cfa_off: 0,
+    has_flags: false,
+};
+
+pub(crate) fn abi(arch: Arch) -> &'static Abi {
+    match arch {
+        Arch::X86_64 => &X86_ABI,
+        Arch::Riscv64 => &RV_ABI,
+    }
+}
+
+pub(crate) const X86_REG_NAMES: [&str; 18] = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15", "fs_base", "gs_base",
+];
+
+/// Human-readable name of a location (register name or stack slot).
+pub(crate) fn loc_name(arch: Arch, f: &Func, loc: u32) -> String {
+    if loc < LOC_FREG {
+        match arch {
+            Arch::X86_64 => X86_REG_NAMES
+                .get(loc as usize)
+                .copied()
+                .unwrap_or("reg?")
+                .to_string(),
+            Arch::Riscv64 => crate::rv::XNAMES[(loc & 31) as usize].to_string(),
+        }
+    } else if loc < LOC_FLAGS {
+        match arch {
+            Arch::X86_64 => format!("xmm{}", loc - LOC_FREG),
+            Arch::Riscv64 => crate::rv::FNAMES[((loc - LOC_FREG) & 31) as usize].to_string(),
+        }
+    } else if loc == LOC_FLAGS {
+        "eflags".to_string()
+    } else {
+        match f.slot_of(loc) {
+            Some(s) => slot_name(s.off),
+            None => "slot?".to_string(),
+        }
+    }
+}
+
+pub(crate) fn slot_name(off: i64) -> String {
+    if off < 0 {
+        format!("var_{:x}", -off)
+    } else {
+        format!("arg_{:x}", off)
+    }
+}
+
+/// DWARF register number to location id.
+pub(crate) fn dwarf_reg_loc(arch: Arch, r: u16) -> Option<u32> {
+    match arch {
+        Arch::X86_64 => match r {
+            0 => Some(0),
+            1 => Some(2),
+            2 => Some(1),
+            3 => Some(3),
+            4 => Some(6),
+            5 => Some(7),
+            6 => Some(5),
+            7 => Some(4),
+            8..=15 => Some(r as u32),
+            17..=32 => Some(LOC_FREG + (r as u32 - 17)),
+            _ => None,
+        },
+        Arch::Riscv64 => match r {
+            0..=31 => Some(r as u32),
+            32..=63 => Some(LOC_FREG + (r as u32 - 32)),
+            _ => None,
+        },
+    }
+}
+
+/// Machine-level view of a source type: IR type and signedness for scalars.
+pub(crate) fn scalar_of(types: &TypeTable, id: TypeId) -> Option<(Ty, bool)> {
+    match types.get(types.resolve(id)) {
+        Type::Bool => Some((Ty::I8, false)),
+        Type::Int { size, signed, .. } => match size {
+            1 => Some((Ty::I8, *signed)),
+            2 => Some((Ty::I16, *signed)),
+            4 => Some((Ty::I32, *signed)),
+            8 => Some((Ty::I64, *signed)),
+            _ => None,
+        },
+        Type::Enum { size, .. } => match size {
+            1 => Some((Ty::I8, false)),
+            2 => Some((Ty::I16, false)),
+            4 => Some((Ty::I32, false)),
+            8 => Some((Ty::I64, false)),
+            _ => None,
+        },
+        Type::Float { size, .. } => match size {
+            4 => Some((Ty::F32, true)),
+            8 => Some((Ty::F64, true)),
+            _ => None,
+        },
+        Type::Pointer { .. } => Some((Ty::I64, false)),
+        _ => None,
+    }
+}
+
+pub(crate) const HINT_AFTER: u8 = 0;
+pub(crate) const HINT_BLOCK: u8 = 1;
+pub(crate) const HINT_ENTRY: u8 = 2;
+
+/// Where to re-capture the index value of a resolved jump table on the next lift.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Capture {
+    pub loc: u32,
+    pub addr: u64,
+    pub kind: u8,
+    pub jump_addr: u64,
+}
+
+pub(crate) struct Lifter<'a> {
+    pub f: Func,
+    pub arch: Arch,
+    pub ctx: &'a dyn Context,
+    pub types: &'a TypeTable,
+    pub cur: B,
+    pub addr: u64,
+    pub next_addr: u64,
+    pub unlifted: usize,
+    pub warnings: Vec<String>,
+    pub captured: HashMap<u64, V>,
+    pub texter: Texter,
+    pub x86info: iced_x86::InstructionInfoFactory,
+}
+
+impl<'a> Lifter<'a> {
+    pub fn emit(&mut self, op: Op, ty: Ty, args: &[V]) -> V {
+        let v = self.f.add(op, ty, args, self.addr);
+        self.f.blocks[self.cur as usize].insts.push(v);
+        v
+    }
+    pub fn emit_vec(&mut self, op: Op, ty: Ty, args: Vec<V>) -> V {
+        let v = self.f.add_vec(op, ty, args, self.addr);
+        self.f.blocks[self.cur as usize].insts.push(v);
+        v
+    }
+    pub fn c(&mut self, ty: Ty, v: u64) -> V {
+        self.emit(Op::Const(v & ty.mask()), ty, &[])
+    }
+    pub fn get(&mut self, loc: u32) -> V {
+        let ty = self.f.loc_ty(loc);
+        self.emit(Op::Get(loc), ty, &[])
+    }
+    pub fn set(&mut self, loc: u32, v: V) {
+        let ty = self.f.loc_ty(loc);
+        self.emit(Op::Set(loc), ty, &[v]);
+    }
+    pub fn bin(&mut self, op: Op, a: V, b: V) -> V {
+        let ty = self.f.ty(a);
+        self.emit(op, ty, &[a, b])
+    }
+    pub fn cmp(&mut self, op: Op, a: V, b: V) -> V {
+        self.emit(op, Ty::I1, &[a, b])
+    }
+    pub fn un(&mut self, op: Op, a: V) -> V {
+        let ty = self.f.ty(a);
+        self.emit(op, ty, &[a])
+    }
+    /// Zero-extend / truncate / keep `v` so it has integer type `ty`.
+    pub fn zx(&mut self, v: V, ty: Ty) -> V {
+        let from = self.f.ty(v);
+        if from == ty {
+            v
+        } else if from.bits() < ty.bits() {
+            self.emit(Op::Zext, ty, &[v])
+        } else {
+            self.emit(Op::Trunc, ty, &[v])
+        }
+    }
+    pub fn sx(&mut self, v: V, ty: Ty) -> V {
+        let from = self.f.ty(v);
+        if from == ty {
+            v
+        } else if from.bits() < ty.bits() {
+            self.emit(Op::Sext, ty, &[v])
+        } else {
+            self.emit(Op::Trunc, ty, &[v])
+        }
+    }
+    pub fn load(&mut self, addr: V, ty: Ty) -> V {
+        self.emit(Op::Load, ty, &[addr])
+    }
+    pub fn store(&mut self, addr: V, v: V) {
+        self.emit(Op::Store, Ty::Void, &[addr, v]);
+    }
+    pub fn intrin(&mut self, name: &str, ty: Ty, args: &[V]) -> V {
+        let n = self.f.intern(name);
+        self.emit_vec(Op::Intrin(n), ty, args.to_vec())
+    }
+    pub fn intrin_se(&mut self, name: &str, ty: Ty, args: &[V]) -> V {
+        let n = self.f.intern(name);
+        self.emit_vec(Op::IntrinSE(n), ty, args.to_vec())
+    }
+
+    /// Emit a call (or tail call). Returns the call instruction.
+    pub fn call(&mut self, target: V, taddr: Option<u64>, tail: bool) -> V {
+        let abi = abi(self.arch);
+        let sp = self.get(abi.sp);
+        let sig = taddr.and_then(|a| self.ctx.signature_at(a));
+        let mut args = vec![target, sp];
+        for &r in abi.int_args {
+            args.push(self.get(r));
+        }
+        for &r in abi.fp_args {
+            args.push(self.get(LOC_FREG + r));
+        }
+        // Return type.
+        let mut ty = Ty::I64;
+        let mut known_ret = false;
+        let mut ret_signed = false;
+        if let Some(s) = &sig {
+            if let Some(r) = s.ret {
+                match self.types.get(self.types.resolve(r)) {
+                    Type::Void => {
+                        ty = Ty::Void;
+                        known_ret = true;
+                    }
+                    _ => {
+                        if let Some((t, sg)) = scalar_of(self.types, r) {
+                            ty = t;
+                            ret_signed = sg;
+                            known_ret = true;
+                        }
+                    }
+                }
+            }
+        }
+        let tname = taddr.and_then(|a| self.ctx.symbol_at(a));
+        let known = if sig.is_none() {
+            tname.as_ref().and_then(|n| crate::known::lookup(n))
+        } else {
+            None
+        };
+        if let Some(kn) = known {
+            known_ret = true;
+            ty = match kn.ret {
+                'v' => Ty::Void,
+                'i' => Ty::I32,
+                'd' => Ty::F64,
+                'f' => Ty::F32,
+                _ => Ty::I64,
+            };
+            ret_signed = true;
+        }
+        let call = self.emit_vec(Op::Call, ty, args);
+        self.f.calls.insert(
+            call,
+            CallInfo {
+                nint: abi.int_args.len() as u8,
+                nfp: abi.fp_args.len() as u8,
+                pruned: false,
+                sig,
+                tail,
+                target_addr: taddr,
+                sp_off: None,
+                known,
+            },
+        );
+        // Results and clobbers.
+        for &r in abi.caller_saved {
+            if r == abi.ret && ty.is_int() {
+                let v = if ty == Ty::I64 {
+                    call
+                } else if self.arch == Arch::Riscv64 && (ty == Ty::I32 || ret_signed) {
+                    self.emit(Op::Sext, Ty::I64, &[call])
+                } else {
+                    self.emit(Op::Zext, Ty::I64, &[call])
+                };
+                self.set(r, v);
+            } else {
+                let c = self.emit(Op::Clobber(r), Ty::I64, &[]);
+                self.set(r, c);
+            }
+        }
+        for &r in abi.caller_saved_fp {
+            let loc = LOC_FREG + r;
+            if r == abi.fret && ty.is_float() {
+                let v = self.emit(Op::VecFrom, Ty::Vec, &[call]);
+                self.set(loc, v);
+            } else if r == abi.fret && !known_ret {
+                let v = self.emit(Op::RetF, Ty::Vec, &[call]);
+                self.set(loc, v);
+            } else {
+                let c = self.emit(Op::Clobber(loc), Ty::Vec, &[]);
+                self.set(loc, c);
+            }
+        }
+        if abi.has_flags {
+            let c = self.emit(Op::Clobber(LOC_FLAGS), Ty::Flags, &[]);
+            self.set(LOC_FLAGS, c);
+        }
+        call
+    }
+
+    pub fn ret_term(&mut self) -> Term {
+        let abi = abi(self.arch);
+        let a = self.get(abi.ret);
+        let b = self.get(LOC_FREG + abi.fret);
+        Term::Ret(a, b)
+    }
+
+    /// Unlifted instruction with explicit register inputs / outputs.
+    pub fn asm(&mut self, text: &str, reads: &[u32], writes: &[u32], clobber_flags: bool) {
+        let mut args = Vec::with_capacity(reads.len());
+        for &r in reads {
+            args.push(self.get(r));
+        }
+        let t = self.f.strs.len() as u32;
+        self.f.strs.push(text.to_string());
+        let a = self.emit_vec(Op::Asm(t), Ty::Void, args);
+        self.f.asm_ins.insert(a, reads.to_vec());
+        for &w in writes {
+            let ty = self.f.loc_ty(w);
+            let o = self.emit(Op::AsmOut(w), ty, &[a]);
+            self.set(w, o);
+        }
+        if clobber_flags {
+            let c = self.emit(Op::Clobber(LOC_FLAGS), Ty::Flags, &[]);
+            self.set(LOC_FLAGS, c);
+        }
+        self.unlifted += 1;
+    }
+}
+
+pub(crate) struct LiftInput<'a> {
+    pub arch: Arch,
+    pub code: &'a [u8],
+    pub base: u64,
+    pub decs: &'a [Dec],
+    pub cfg: &'a Cfg,
+    pub info: Option<&'a FunctionInfo>,
+    pub types: &'a TypeTable,
+    pub ctx: &'a dyn Context,
+    pub captures: &'a [Capture],
+}
+
+pub(crate) struct Lifted {
+    pub f: Func,
+    pub unlifted: usize,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn lift(inp: &LiftInput) -> Lifted {
+    let mut f = Func::default();
+    // Block 0 is a synthetic entry so the real first block may have predecessors.
+    let entry_addr = inp.base;
+    f.blocks.push(BlockData {
+        start: entry_addr,
+        end: entry_addr,
+        insts: Vec::new(),
+        term: Term::Jump(1),
+        term_addr: entry_addr,
+        preds: Vec::new(),
+    });
+    for b in &inp.cfg.blocks {
+        f.blocks.push(BlockData {
+            start: b.start,
+            end: b.end,
+            insts: Vec::new(),
+            term: Term::None,
+            term_addr: if b.count > 0 {
+                inp.decs[b.first + b.count - 1].addr
+            } else {
+                b.start
+            },
+            preds: Vec::new(),
+        });
+    }
+    let mut l = Lifter {
+        f,
+        arch: inp.arch,
+        ctx: inp.ctx,
+        types: inp.types,
+        cur: 0,
+        addr: entry_addr,
+        next_addr: entry_addr,
+        unlifted: 0,
+        warnings: Vec::new(),
+        captured: HashMap::new(),
+        texter: Texter::new(),
+        x86info: iced_x86::InstructionInfoFactory::new(),
+    };
+    if inp.cfg.blocks.is_empty() {
+        l.f.blocks[0].term = Term::Trap;
+        return Lifted {
+            f: l.f,
+            unlifted: 0,
+            warnings: l.warnings,
+        };
+    }
+    // Bind declared parameters to the ABI's argument registers.
+    if let Some(info) = inp.info {
+        let abi = abi(inp.arch);
+        let (mut ni, mut nf) = (0usize, 0usize);
+        for (pi, p) in info.params.iter().enumerate() {
+            let Some(tid) = p.ty else { break };
+            let Some((ty, signed)) = scalar_of(inp.types, tid) else {
+                break;
+            };
+            if ty.is_float() {
+                if nf >= abi.fp_args.len() {
+                    break;
+                }
+                let loc = LOC_FREG + abi.fp_args[nf];
+                nf += 1;
+                let pv = l.emit(Op::Param(pi as u16), ty, &[]);
+                let w = l.emit(Op::VecFrom, Ty::Vec, &[pv]);
+                l.set(loc, w);
+                l.f.param_home.push((pi as u16, loc));
+            } else {
+                if ni >= abi.int_args.len() {
+                    break;
+                }
+                let loc = abi.int_args[ni];
+                ni += 1;
+                let pv = l.emit(Op::Param(pi as u16), ty, &[]);
+                let w = if ty == Ty::I64 {
+                    pv
+                } else if inp.arch == Arch::Riscv64 && (ty == Ty::I32 || signed) {
+                    l.emit(Op::Sext, Ty::I64, &[pv])
+                } else {
+                    l.emit(Op::Zext, Ty::I64, &[pv])
+                };
+                l.set(loc, w);
+                l.f.param_home.push((pi as u16, loc));
+            }
+        }
+    }
+    let do_captures = |l: &mut Lifter, addr: u64, kind: u8| {
+        for c in inp.captures {
+            if c.addr == addr && c.kind == kind {
+                let v = l.get(c.loc);
+                l.captured.insert(c.jump_addr, v);
+            }
+        }
+    };
+    do_captures(&mut l, inp.base, HINT_ENTRY);
+    for (bi, cb) in inp.cfg.blocks.iter().enumerate() {
+        let b = (bi + 1) as B;
+        l.cur = b;
+        l.addr = cb.start;
+        if cb.count > 0 {
+            do_captures(&mut l, cb.start, HINT_BLOCK);
+        }
+        let mut ctl: Option<V> = None;
+        for d in &inp.decs[cb.first..cb.first + cb.count] {
+            l.addr = d.addr;
+            l.next_addr = d.end();
+            let mark = l.f.blocks[b as usize].insts.len();
+            let r = match &d.raw {
+                Raw::X86(ins) => crate::lift_x86::lift_insn(&mut l, ins, d),
+                Raw::Rv(ins) => crate::lift_rv::lift_insn(&mut l, ins, d),
+                Raw::Bad => None,
+            };
+            match r {
+                Some(c) => ctl = c,
+                None => {
+                    // No semantics: roll back whatever was emitted and keep the text.
+                    l.f.blocks[b as usize].insts.truncate(mark);
+                    let text = l.texter.text(d, inp.code, inp.base);
+                    match &d.raw {
+                        Raw::X86(ins) => crate::lift_x86::lift_asm(&mut l, ins, &text),
+                        _ => l.asm(&text, &[], &[], false),
+                    }
+                    ctl = None;
+                }
+            }
+            do_captures(&mut l, d.addr, HINT_AFTER);
+        }
+        let to = |t: usize| (t + 1) as B;
+        let term = match &cb.kind {
+            End::Fall(t) | End::Jump(t) => Term::Jump(to(*t)),
+            End::Cond(t, fl) => match ctl {
+                Some(c) => Term::Cond(c, to(*t), to(*fl)),
+                None => {
+                    // The branch instruction itself could not be lifted.
+                    let c = l.emit(Op::Undef, Ty::I1, &[]);
+                    l.warnings.push(format!(
+                        "conditional branch at {:#x} has an unmodelled condition",
+                        l.addr
+                    ));
+                    Term::Cond(c, to(*t), to(*fl))
+                }
+            },
+            End::Switch(ts) => {
+                let ja = l.addr;
+                match l.captured.get(&ja).copied() {
+                    Some(idx) => Term::Switch {
+                        idx,
+                        cases: ts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| (i as u64, to(*t)))
+                            .collect(),
+                        default: None,
+                    },
+                    None => {
+                        let t = ctl.unwrap_or_else(|| l.emit(Op::Undef, Ty::I64, &[]));
+                        Term::IndJump(t)
+                    }
+                }
+            }
+            End::TailCall(t) => {
+                let tv = l.emit(Op::Addr(*t), Ty::I64, &[]);
+                l.call(tv, Some(*t), true);
+                l.ret_term()
+            }
+            End::IndJump => {
+                let t = ctl.unwrap_or_else(|| l.emit(Op::Undef, Ty::I64, &[]));
+                l.call(t, None, true);
+                l.ret_term()
+            }
+            End::Ret => l.ret_term(),
+            End::Trap | End::NoRetCall => Term::Trap,
+            End::FallOff => {
+                l.warnings.push(format!(
+                    "control falls off the end of the function after {:#x}",
+                    cb.end
+                ));
+                Term::Trap
+            }
+            End::BadTarget(t) => {
+                l.warnings.push(format!(
+                    "branch into the middle of an instruction at {t:#x}"
+                ));
+                let tv = l.emit(Op::Addr(*t), Ty::I64, &[]);
+                Term::IndJump(tv)
+            }
+        };
+        l.f.blocks[b as usize].term = term;
+    }
+    l.f.recompute_preds();
+    Lifted {
+        f: l.f,
+        unlifted: l.unlifted,
+        warnings: l.warnings,
+    }
+}

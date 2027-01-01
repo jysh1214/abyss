@@ -1,0 +1,214 @@
+# Using abyss
+
+`abyss --help` ends with a typical session, and every command has its own `--help`.
+This page is the longer version.
+
+## The model
+
+One source **revision** has several build **variants**, and each variant has several
+**runs**:
+
+```
+revision (git commit or label)
+  variant plain          facts, remarks, static analysis, crashes, profiles
+  variant asan           AddressSanitizer + UBSan findings
+  variant tsan           ThreadSanitizer findings
+  variant lto            static link + LTO: whole-program facts
+  variant plain@riscv64  the same kinds again, for another architecture
+    run 1, run 2, ...    status, findings, probe values, samples
+```
+
+A variant without a target is built for the machine abyss runs on; `@riscv64` or
+`@x86_64` names another one. On an x86-64 machine `plain` is the x86-64 build and
+`plain@riscv64` is a cross build that runs in QEMU. On a RISC-V machine `plain` is the
+RISC-V build and runs directly.
+
+A sanitizer build is a different binary from a plain build, so addresses only mean
+something inside one variant. Across variants, facts are joined by source location and
+function name; `abyss fn show <function>` and `abyss src <file:line>` do that join.
+
+Everything is stored in `.abyss/report.db` (SQLite) next to your sources. abyss finds it
+the way git finds `.git`: in the current directory or the nearest ancestor. `-C <dir>`
+names the project explicitly.
+
+## Building a project
+
+The build files do not change. Wrap the command you already use:
+
+```sh
+cd your-project
+abyss init --clang /path/to/llvm-23.1/bin/clang     # once per project
+
+abyss build -- make -j8 BUILD={build}               # plain variant
+abyss build -V asan -- make -j8 BUILD={build}
+
+# CMake: configure inside `abyss build` too
+abyss build -- sh -c 'cmake -S . -B {build} -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build {build}'
+abyss build -V asan -- sh -c 'cmake -S . -B {build} -G Ninja && cmake --build {build}'
+```
+
+- For the duration of the command, `CC`, `CXX` and the first `PATH` entry point at a
+  compiler wrapper. It adds the variant's flags, loads the plugin, and notes what gets
+  linked so the binaries can be indexed afterwards.
+- Each variant needs its own build directory. `{build}` expands to one per variant
+  (`.abyss/variants/<variant>/build`).
+- CMake records the compiler when it configures, so the configure step must run inside
+  `abyss build`, into a fresh directory. Keep building that directory through
+  `abyss build`; building it directly fails with a message that says so.
+- A makefile that names the compiler (`CC = gcc`) works as it is. One that gives an
+  absolute path (`CC = /usr/bin/gcc`) bypasses the wrapper; override it:
+  `abyss build -- make CC=cc CXX=c++`. abyss says so when no link step came through.
+- The compiles a build system runs to probe the compiler (CMake's checks, autoconf's
+  `conftest`) get the variant's flags but are not recorded.
+- Everything is compiled with the clang given to `abyss init`, whatever the project
+  normally uses. Code that only builds with GCC has to build with clang first.
+- The plain variant also runs the static analyzer on every source, which roughly doubles
+  the build time. `--no-analyze` skips it.
+- `abyss index <elf>` indexes a binary built some other way, by any toolchain. It gets
+  symbols, debug info, disassembly, runs and profiles, but no compiler facts.
+
+What each variant adds to every compile is shown by `abyss status`.
+
+## Running a workload on a variant
+
+A workload is a program and its arguments. Name the variant with `-V`; the program can
+be the name of a binary of that variant, so the same command line works for each:
+
+```sh
+abyss bins -V asan                       # what was built for the variant
+
+abyss run -- app --input data.bin        # plain: crashes, hangs, probes
+abyss run -V asan -- app --input data.bin    # memory errors and undefined behaviour
+abyss run -V tsan -- app --input data.bin    # data races
+abyss prof record -- app --input data.bin    # where the time goes (plain)
+abyss prof record -V lto -- app --input data.bin
+abyss run -V plain@riscv64 -- app --input data.bin     # in the emulator
+
+for v in plain asan tsan; do abyss run -V "$v" -- app --input data.bin; done
+```
+
+Which variant answers which question:
+
+| Question | Variant | Command |
+|---|---|---|
+| Does it crash or hang, and where? | `plain` | `abyss run` |
+| What value does X have at this point? | any | `abyss run --probe` |
+| Is memory misused, is there undefined behaviour? | `asan` | `abyss run -V asan` |
+| Is there a data race? | `tsan` | `abyss run -V tsan` |
+| Where does the time go? | `plain` (or `lto`) | `abyss prof record` |
+| The same, on RISC-V | `...@riscv64` | same commands with `-V ...@riscv64` |
+
+Details that matter for real workloads:
+
+- **Program name.** `app` is looked up among the variant's binaries. If two binaries of
+  a variant share a name, give enough of the path to tell them apart (`tools/app`). A
+  path to an indexed binary selects that binary's variant by itself.
+- **Working directory.** The program runs in the directory you call abyss from, so
+  relative input paths mean what they usually mean. Outside the project tree, add
+  `-C <project>`.
+- **Time limit.** A run that takes longer than `--timeout` seconds (default 60) is
+  stopped and recorded as a hang. Raise it for long workloads: `--timeout 3600`.
+  Sanitizer builds are several times slower than plain ones.
+- **Input and environment.** `--stdin <file>` feeds standard input; `--env NAME=value`
+  sets a variable for the program (repeatable).
+- **One program per run.** `abyss run` starts one program under GDB. A workload that is
+  a script or a test runner launching several programs is not followed into its
+  children; run the programs it launches one at a time.
+- **Leaks.** LeakSanitizer is off in these runs: it cannot work under a debugger.
+
+Every run is kept. `abyss runs` lists them, `abyss runs show <id>` shows one (output,
+findings, probes, loaded libraries), and `abyss findings` merges what all variants and
+runs found: the same defect reported by several of them is one row.
+
+## Probes instead of stepping
+
+A probe records expressions every time a location is reached, and the run continues:
+
+```sh
+abyss run --probe 'vec_push: v->len, v->cap if v->len == v->cap' -- app
+abyss run --probe 'parser.c:120: token, depth' --max-hits 1000 -- app
+abyss probe <id>                         # all recorded hits as a table
+```
+
+The location is `file:line` or a function; the expressions are in the program's
+language; `if` adds a condition. That is one command for what would be a
+break/print/continue loop in a debugger.
+
+## Debug sessions
+
+When stepping is what you need, `abyss dbg` keeps a GDB session alive between commands:
+
+```sh
+abyss dbg start -V asan -- app --input data.bin     # stops at main
+abyss dbg break parser.c:120 if depth > 3
+abyss dbg continue
+abyss dbg print *node
+abyss dbg bt
+abyss dbg next
+abyss dbg stop
+```
+
+Each command prints where the program is now, the source line and the locals.
+`abyss dbg help` lists the commands; `abyss dbg list` shows live sessions.
+
+## Profiles
+
+```sh
+abyss prof record -- app --input data.bin
+abyss prof top                       # functions by self and total time
+abyss prof top --inlined             # credit inlined code to the function it was written in
+abyss prof lines <function>          # self samples by source line
+abyss prof callers <function>        # and: callees
+abyss dis <function>                 # disassembly with samples per instruction
+abyss prof diff <run> <run>          # what changed between two profiles
+```
+
+Native programs are sampled with `perf`. A RISC-V program under the emulator is sampled
+by a QEMU plugin every N guest instructions (`--period`), which is exact and repeatable
+but measures instructions, not time. A profile recorded on real hardware can be imported:
+
+```sh
+# on the target
+perf record -g --user-callchains -- ./app --input data.bin
+perf script --no-inline --show-mmap-events -F pid,tid,period,event,ip,dso --ns > perf-script.txt
+# here
+abyss prof import perf-script.txt app -V plain@riscv64
+```
+
+## Reading the report
+
+Every listing is bounded (`--limit`, `--offset`) and says how many rows it left out.
+`--json` prints JSON.
+
+| Command | Shows |
+|---|---|
+| `status`, `bins` | what has been built and recorded |
+| `fn list [--sort size\|cx\|frame\|findings\|hot] [--grep s] [--all]` | functions worth a look |
+| `fn show <fn>` | everything known about one function |
+| `src <file:line>` | everything known about one source line, across variants |
+| `what <0xaddr>` | function, line and inlined-from chain of an address |
+| `findings [--facet f] [--fn f] [--file f]`, `finding <id>` | defects from every source, with stacks and locals |
+| `remarks [--fn f] [--kind missed] [--pass p]` | what the optimizer did, and what it could not do and why |
+| `records`, `record <name>`, `globals` | struct layouts and padding, globals |
+| `calls <fn> [--callers] [--source ast\|ir-compile\|ir-lto]` | call graph before and after optimization |
+| `dis <fn>`, `dec <fn>`, `cfg <fn>` | disassembly, pseudo-C, basic blocks |
+| `runs`, `runs show <id>`, `probe <id>` | recorded runs |
+| `query "<SQL>"`, `schema` | the SQLite report itself |
+
+## The terminal UI
+
+`abyss tui` shows the same report to a person and re-reads it every couple of seconds,
+so it can sit in a pane next to an agent that is building and running things.
+
+- `1`-`5` or `Tab`: Functions, Findings, Runs, Remarks, Structs. `Enter` opens, `Esc`
+  goes back, `/` filters, `v` cycles variants, `?` lists every key, `q` quits.
+- Moving and scrolling use the arrow keys with PgUp, PgDn, Home and End.
+  Shift-↑/↓ scrolls the preview beside a list. Letters are commands only.
+- A function shows two of its four panes at a time (one on a narrow terminal): Facts,
+  Source, Disassembly, Pseudo-C. `f` `s` `d` `p` or `Tab` choose; the cursor in one code
+  pane marks the matching lines in the other.
+- `<` and `>` move the focused pane left or right, so any two can sit next to each
+  other. The arrangement is remembered in `~/.config/abyss/tui.json` (or under
+  `$XDG_CONFIG_HOME`); `=` restores the default order.
+- `abyss tui --dump [--keys "2 enter"] [--size 120x40]` prints one frame as text: what
+  the person sees, for an agent or a test.

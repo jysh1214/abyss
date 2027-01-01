@@ -1,0 +1,804 @@
+//! Run a program to completion under GDB and record what happened: exit status, crashes
+//! with stack and locals, sanitizer reports, and the values seen at probe points.
+//!
+//! The unit of interaction is the whole run, not a single step: the caller says up front
+//! where to look (`probes`) and gets a table back. That is one tool call for an agent
+//! instead of one per breakpoint hit.
+
+use crate::mi::{Frame, Gdb, Stop};
+use crate::sanitizer;
+use abyss_db::{NewFinding, NewFrame};
+use anyhow::{anyhow, bail, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone)]
+pub enum Launcher {
+    /// GDB starts the program itself.
+    Native,
+    /// The program runs in a user-mode emulator whose gdbstub GDB connects to.
+    Qemu { qemu: String, sysroot: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbeSpec {
+    /// Where to look: `file.c:42` or a function name.
+    pub location: String,
+    /// Expressions evaluated at each hit, in the language of the program.
+    pub exprs: Vec<String>,
+    /// Only record hits for which this expression is true.
+    pub condition: Option<String>,
+}
+
+impl ProbeSpec {
+    /// `LOCATION: expr, expr [if CONDITION]`, e.g. `vec.c:35: i, sum if i > 100`.
+    pub fn parse(text: &str) -> Result<ProbeSpec> {
+        // The location may itself contain one colon (file:line); expressions follow ": ".
+        let (location, rest) = match text.split_once(": ") {
+            Some((loc, rest)) => (loc.trim(), rest),
+            None => (text.trim(), ""),
+        };
+        if location.is_empty() {
+            bail!("empty probe location in `{text}` (expected `file.c:42: expr, expr`)");
+        }
+        let (exprs_text, condition) = match rest.rsplit_once(" if ") {
+            Some((e, c)) => (e, Some(c.trim().to_string())),
+            None => (rest, None),
+        };
+        Ok(ProbeSpec { location: location.to_string(), exprs: split_exprs(exprs_text), condition })
+    }
+}
+
+/// Split on commas that are not inside parentheses, brackets or quotes.
+fn split_exprs(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut current = String::new();
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), _) => {
+                if c == q {
+                    quote = None;
+                }
+                current.push(c);
+            }
+            (None, '"') | (None, '\'') => {
+                quote = Some(c);
+                current.push(c);
+            }
+            (None, '(') | (None, '[') => {
+                depth += 1;
+                current.push(c);
+            }
+            (None, ')') | (None, ']') => {
+                depth -= 1;
+                current.push(c);
+            }
+            (None, ',') if depth <= 0 => {
+                if !current.trim().is_empty() {
+                    out.push(current.trim().to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current.trim().to_string());
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct RunRequest {
+    pub gdb: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub probes: Vec<ProbeSpec>,
+    /// Stop recording a probe after this many hits (the run continues).
+    pub max_hits: usize,
+    pub timeout: Duration,
+    pub launcher: Launcher,
+    /// Directory for the program's captured output and sanitizer logs.
+    pub scratch: PathBuf,
+    /// llvm-symbolizer, so sanitizer reports carry function names and lines.
+    pub symbolizer: Option<String>,
+    pub stdin: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Hit {
+    pub thread: i64,
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProbeResult {
+    pub spec: ProbeSpec,
+    pub hits: Vec<Hit>,
+    pub total_hits: usize,
+    pub truncated: bool,
+    /// Why the probe could not be placed, if it could not.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Module {
+    pub path: String,
+    /// First run-time address GDB lists for the module. Depending on the GDB version this
+    /// is the start of its mapping or of its `.text`; `Image::bias_from_range_start` in
+    /// abyss-elf turns it into a load bias.
+    pub range_start: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunOutcome {
+    /// exited | signaled | sanitizer | timeout | error
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub signal: Option<String>,
+    pub duration_ms: u64,
+    pub stdout_tail: String,
+    pub stderr_tail: String,
+    pub findings: Vec<NewFinding>,
+    pub probes: Vec<ProbeResult>,
+    pub modules: Vec<Module>,
+    /// Run-time address of `main`, to derive the executable's load base.
+    pub main_addr: Option<u64>,
+    pub notes: Vec<String>,
+}
+
+const FATAL_SIGNALS: [&str; 7] = ["SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT", "SIGSYS", "SIGTRAP"];
+
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-./=:@%+,".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+pub fn tail(path: &Path, max: usize) -> String {
+    let Ok(bytes) = std::fs::read(path) else { return String::new() };
+    let start = bytes.len().saturating_sub(max);
+    let mut text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    if start > 0 {
+        // Drop the partial first line.
+        if let Some(nl) = text.find('\n') {
+            text = format!("…{}", &text[nl..]);
+        }
+    }
+    text
+}
+
+fn free_port() -> Result<u16> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").context("finding a free TCP port")?;
+    Ok(listener.local_addr()?.port())
+}
+
+/// Environment the sanitizer runtimes need so their reports land in files we can read,
+/// merged with whatever the caller already set for the same variables.
+fn sanitizer_env(req: &RunRequest, log_dir: &Path, symbolizer: Option<&str>) -> Vec<(String, String)> {
+    let log = |name: &str| log_dir.join(name).to_string_lossy().to_string();
+    let mut wanted: Vec<(String, String)> = vec![
+        // LeakSanitizer cannot run under ptrace; leave it off rather than fail the run.
+        ("ASAN_OPTIONS".into(), format!("abort_on_error=1:detect_leaks=0:log_path={}", log("asan"))),
+        ("UBSAN_OPTIONS".into(), format!("print_stacktrace=1:report_error_type=1:log_path={}", log("ubsan"))),
+        ("TSAN_OPTIONS".into(), format!("log_path={}", log("tsan"))),
+    ];
+    if let Some(sym) = symbolizer {
+        wanted.push(("ASAN_SYMBOLIZER_PATH".into(), sym.to_string()));
+        wanted.push(("UBSAN_SYMBOLIZER_PATH".into(), sym.to_string()));
+        wanted[2].1.push_str(&format!(":external_symbolizer_path={sym}"));
+    }
+    let mut out = Vec::new();
+    for (name, value) in wanted {
+        let user = req
+            .env
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var(&name).ok());
+        out.push((name, match user {
+            Some(u) if !u.is_empty() => format!("{value}:{u}"),
+            _ => value,
+        }));
+    }
+    for (name, value) in &req.env {
+        if !out.iter().any(|(n, _)| n == name) {
+            out.push((name.clone(), value.clone()));
+        }
+    }
+    out
+}
+
+/// A symbolizer for programs running under an emulator with a sysroot.
+///
+/// The sanitizer runtime names each module by its path inside the emulated system
+/// (`/lib/libc.so.6`), but the symbolizer is a host program: given that path it would open
+/// the host's own C library and return names of unrelated functions. This wrapper points
+/// such paths at the sysroot. It must be called `llvm-symbolizer`, because the runtime
+/// picks its wire protocol from the program's name.
+fn guest_symbolizer(scratch: &Path, real: &str, sysroot: &str) -> Result<String> {
+    let dir = scratch.join("symbolizer");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("llvm-symbolizer");
+    let sed_safe: String = sysroot.chars().flat_map(|c| if "\\&#".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+    let script = format!(
+        "#!/bin/sh\nsed -u -E 's#^((CODE|DATA|FRAME) \"?)(/usr)?/lib(64)?/#\\1{sed_safe}\\3/lib\\4/#' | {} \"$@\"\n",
+        shell_quote(real)
+    );
+    std::fs::write(&path, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+enum Bp {
+    Main,
+    Probe(usize),
+    UbsanReport,
+}
+
+pub struct QemuGuard(Option<Child>);
+
+impl Drop for QemuGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn user_frames(frames: &[Frame]) -> impl Iterator<Item = &Frame> {
+    frames.iter().filter(|f| f.file.as_deref().map(|p| !p.contains("/compiler-rt/") && !p.contains("/libsanitizer/")).unwrap_or(false))
+}
+
+/// Locals of the innermost few frames that have source, as `locals` finding frames.
+fn capture_locals(gdb: &mut Gdb, frames: &[Frame], max_frames: usize) -> Vec<NewFrame> {
+    let mut out = Vec::new();
+    let levels: Vec<Frame> = user_frames(frames).take(max_frames).cloned().collect();
+    for frame in levels {
+        for (name, value) in gdb.frame_variables(frame.level) {
+            out.push(NewFrame {
+                stack: "locals".into(),
+                function: frame.func.clone(),
+                file: frame.file.clone(),
+                line: frame.line,
+                note: Some(format!("{name} = {value}")),
+                ..Default::default()
+            });
+            if out.len() >= 80 {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+fn backtrace_frames(stack: &str, frames: &[Frame]) -> Vec<NewFrame> {
+    frames
+        .iter()
+        .map(|f| NewFrame {
+            stack: stack.into(),
+            function: f.func.clone(),
+            file: f.file.clone(),
+            line: f.line,
+            addr: f.addr,
+            module: f.module.clone(),
+            note: None,
+        })
+        .collect()
+}
+
+/// A program loaded into GDB and ready to run.
+pub struct Started {
+    pub gdb: Gdb,
+    /// Keeps the emulator alive for remote targets; dropping it kills the emulator.
+    pub qemu: QemuGuard,
+    pub stdout_path: PathBuf,
+    pub stderr_path: PathBuf,
+    /// True when GDB is connected to an emulator's gdbstub rather than running the
+    /// program itself: start with `-exec-continue`, and interrupts are unavailable.
+    pub remote: bool,
+}
+
+/// Start GDB, load the program and get it ready to run: arguments, environment and
+/// output redirection for a native run, or the emulator and the remote connection.
+pub fn start(req: &RunRequest) -> Result<Started> {
+    std::fs::create_dir_all(&req.scratch).with_context(|| format!("creating {}", req.scratch.display()))?;
+    let stdout_path = req.scratch.join("stdout");
+    let stderr_path = req.scratch.join("stderr");
+    let remote = matches!(req.launcher, Launcher::Qemu { .. });
+    let symbolizer = match (&req.launcher, &req.symbolizer) {
+        (Launcher::Qemu { sysroot: Some(sysroot), .. }, Some(real)) => {
+            Some(guest_symbolizer(&req.scratch, real, sysroot).unwrap_or_else(|_| real.clone()))
+        }
+        (_, other) => other.clone(),
+    };
+    let env = sanitizer_env(req, &req.scratch, symbolizer.as_deref());
+
+    let mut gdb = Gdb::spawn(&req.gdb)?;
+    gdb.cmd(&format!("-file-exec-and-symbols {}", crate::mi::quote(&req.program.to_string_lossy())))
+        .map_err(|e| anyhow!("gdb cannot load {}: {e}", req.program.display()))?;
+
+    let mut qemu = QemuGuard(None);
+    match &req.launcher {
+        Launcher::Native => {
+            gdb.cmd(&format!("-environment-cd {}", crate::mi::quote(&req.cwd.to_string_lossy())))?;
+            for (name, value) in &env {
+                gdb.cmd(&format!("-gdb-set environment {name}={value}"))?;
+            }
+            // The program is started through a shell, which applies the redirections.
+            let mut line: Vec<String> = req.args.iter().map(|a| shell_quote(a)).collect();
+            line.push(format!("> {}", shell_quote(&stdout_path.to_string_lossy())));
+            line.push(format!("2> {}", shell_quote(&stderr_path.to_string_lossy())));
+            match &req.stdin {
+                Some(input) => line.push(format!("< {}", shell_quote(&input.to_string_lossy()))),
+                None => line.push("< /dev/null".into()),
+            }
+            gdb.cmd(&format!("-exec-arguments {}", line.join(" ")))?;
+        }
+        Launcher::Qemu { qemu: emulator, sysroot } => {
+            let port = free_port()?;
+            let mut cmd = Command::new(emulator);
+            cmd.arg("-g").arg(port.to_string());
+            if let Some(s) = sysroot {
+                cmd.arg("-L").arg(s);
+            }
+            cmd.arg(&req.program).args(&req.args).current_dir(&req.cwd);
+            for (name, value) in &env {
+                cmd.env(name, value);
+            }
+            cmd.stdout(std::fs::File::create(&stdout_path)?).stderr(std::fs::File::create(&stderr_path)?);
+            match &req.stdin {
+                Some(input) => cmd.stdin(std::fs::File::open(input)?),
+                None => cmd.stdin(Stdio::null()),
+            };
+            let child = cmd.spawn().with_context(|| format!("starting {emulator}"))?;
+            gdb.stub_pid = Some(child.id() as i32);
+            qemu.0 = Some(child);
+            if let Some(s) = sysroot {
+                gdb.cmd(&format!("-gdb-set sysroot {s}"))?;
+            }
+            // The emulator needs a moment to open its port.
+            let mut connected = Err(anyhow!("never tried"));
+            for _ in 0..50 {
+                connected = gdb.cmd_timeout(&format!("-target-select remote 127.0.0.1:{port}"), Duration::from_secs(20)).map(|_| ());
+                if connected.is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            connected.map_err(|e| anyhow!("gdb could not connect to the emulator's gdbstub: {e}"))?;
+            // Connecting leaves a stop event behind; it is not news.
+            let _ = gdb.wait_stop(Duration::from_millis(200));
+        }
+    }
+    Ok(Started { gdb, qemu, stdout_path, stderr_path, remote })
+}
+
+/// A profile taken by interrupting the program at a fixed interval and reading its stack.
+/// Far slower and coarser than `perf`, but it works wherever GDB does -- including a
+/// program running in an emulator, where the host's performance counters say nothing
+/// about the guest.
+#[derive(Debug, Clone, Default)]
+pub struct SampledRun {
+    pub outcome: RunOutcome,
+    /// One entry per sample: (thread, frames leaf first).
+    pub samples: Vec<(i64, Vec<Frame>)>,
+}
+
+pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
+    let Started { mut gdb, qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let mut out = SampledRun::default();
+    out.outcome.status = "error".into();
+    let started = Instant::now();
+
+    let mut main_bp = None;
+    if let Ok(r) = gdb.cmd("-break-insert -t -f main") {
+        main_bp = r.data.get("bkpt").and_then(|b| b.int("number"));
+    }
+    let launch = if remote { "-exec-continue" } else { "-exec-run" };
+    gdb.cmd_timeout(launch, Duration::from_secs(60)).map_err(|e| anyhow!("could not start the program: {e}"))?;
+    let deadline = started + req.timeout;
+    let mut modules_seen = false;
+
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            out.outcome.status = "timeout".into();
+            out.outcome.notes.push(format!("stopped sampling after {:.0}s (--timeout)", req.timeout.as_secs_f64()));
+            break;
+        }
+        let stop = match gdb.wait_stop(interval.min(deadline - now)) {
+            Ok(Some(stop)) => stop,
+            Ok(None) => {
+                gdb.interrupt();
+                match gdb.wait_stop(Duration::from_secs(5)) {
+                    Ok(Some(stop)) => stop,
+                    _ => {
+                        out.outcome.notes.push("the program did not respond to an interrupt".into());
+                        break;
+                    }
+                }
+            }
+            Err(e) => {
+                out.outcome.notes.push(format!("lost gdb: {e}"));
+                break;
+            }
+        };
+        if stop.exited() {
+            if stop.reason == "exited-signalled" {
+                out.outcome.status = "signaled".into();
+                out.outcome.signal = stop.signal.clone();
+            } else {
+                out.outcome.status = "exited".into();
+                out.outcome.exit_code = Some(stop.exit_code.unwrap_or(0));
+            }
+            break;
+        }
+        if !modules_seen {
+            modules_seen = collect_modules(&mut gdb, &mut out.outcome);
+        }
+        let ours = stop.reason == "signal-received" && stop.signal.as_deref() == Some("SIGINT");
+        let at_main = stop.reason == "breakpoint-hit" && stop.breakpoint == main_bp;
+        if at_main {
+            let value = gdb.eval("(unsigned long)&main");
+            out.outcome.main_addr = value.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+        } else if ours || stop.reason.is_empty() {
+            let frames = gdb.backtrace(64);
+            if !frames.is_empty() {
+                out.samples.push((stop.thread.unwrap_or(1), frames));
+            }
+        } else if stop.reason == "signal-received" && FATAL_SIGNALS.contains(&stop.signal.as_deref().unwrap_or("")) {
+            out.outcome.status = "signaled".into();
+            out.outcome.signal = stop.signal.clone();
+            break;
+        }
+        // Our own SIGINT must not reach the program.
+        let resume = if ours { "-interpreter-exec console \"signal 0\"" } else { "-exec-continue" };
+        if let Err(e) = gdb.cmd_timeout(resume, Duration::from_secs(30)) {
+            out.outcome.notes.push(format!("could not continue: {e}"));
+            break;
+        }
+    }
+    out.outcome.duration_ms = started.elapsed().as_millis() as u64;
+    gdb.shutdown();
+    drop(qemu);
+    out.outcome.stdout_tail = tail(&stdout_path, 4000);
+    out.outcome.stderr_tail = tail(&stderr_path, 4000);
+    Ok(out)
+}
+
+pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
+    let Started { mut gdb, qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let mut outcome = RunOutcome { status: "error".into(), ..Default::default() };
+    let started = Instant::now();
+
+    // Breakpoints: one on main to learn the load addresses, one per probe, and one on the
+    // hook UBSan calls for each report, so a report can be paired with the live state.
+    let mut bps: Vec<(i64, Bp)> = Vec::new();
+    if let Ok(r) = gdb.cmd("-break-insert -t -f main") {
+        if let Some(n) = r.data.get("bkpt").and_then(|b| b.int("number")) {
+            bps.push((n, Bp::Main));
+        }
+    }
+    for (i, spec) in req.probes.iter().enumerate() {
+        let mut result = ProbeResult { spec: spec.clone(), hits: Vec::new(), total_hits: 0, truncated: false, error: None };
+        let condition = spec.condition.as_ref().map(|c| format!("-c {} ", crate::mi::quote(c))).unwrap_or_default();
+        match gdb.cmd(&format!("-break-insert -f {condition}{}", crate::mi::quote(&spec.location))) {
+            Ok(r) => match r.data.get("bkpt") {
+                Some(b) => {
+                    if b.str("pending").is_some() {
+                        result.error = Some(format!("`{}` does not name a location in the program (no such file:line or function)", spec.location));
+                    }
+                    if let Some(n) = b.int("number") {
+                        bps.push((n, Bp::Probe(i)));
+                    }
+                }
+                None => result.error = Some("gdb did not create a breakpoint".into()),
+            },
+            Err(e) => result.error = Some(e.to_string()),
+        }
+        outcome.probes.push(result);
+    }
+    if let Ok(r) = gdb.cmd("-break-insert -f __ubsan_on_report") {
+        if let Some(b) = r.data.get("bkpt") {
+            if let Some(n) = b.int("number") {
+                bps.push((n, Bp::UbsanReport));
+            }
+        }
+    }
+
+    let launch = if remote { "-exec-continue" } else { "-exec-run" };
+    gdb.cmd_timeout(launch, Duration::from_secs(60)).map_err(|e| anyhow!("could not start the program: {e}"))?;
+
+    let deadline = started + req.timeout;
+    let mut ubsan_locals: Vec<Vec<NewFrame>> = Vec::new();
+    let mut crash: Option<(Stop, Vec<Frame>, Vec<NewFrame>, Option<String>)> = None;
+    let mut modules_seen = false;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let stop = match gdb.wait_stop(remaining) {
+            Ok(Some(stop)) => stop,
+            Ok(None) => {
+                let frames = if remote {
+                    Vec::new()
+                } else {
+                    gdb.interrupt();
+                    match gdb.wait_stop(Duration::from_secs(5)) {
+                        Ok(Some(_)) => gdb.backtrace(48),
+                        _ => Vec::new(),
+                    }
+                };
+                let top = user_frames(&frames).next().or(frames.first()).cloned().unwrap_or_default();
+                let mut finding_frames = backtrace_frames("hang", &frames);
+                finding_frames.extend(capture_locals(&mut gdb, &frames, 3));
+                outcome.findings.push(NewFinding {
+                    facet: "hang".into(),
+                    rule: "timeout".into(),
+                    severity: "error".into(),
+                    message: if frames.is_empty() {
+                        format!(
+                            "still running after {:.1}s; the program could not be interrupted to read its stack{}",
+                            req.timeout.as_secs_f64(),
+                            if remote { " (the emulator's gdbstub does not support interrupts)" } else { "" }
+                        )
+                    } else {
+                        format!(
+                            "still running after {:.1}s; interrupted in {}",
+                            req.timeout.as_secs_f64(),
+                            top.func.clone().unwrap_or_else(|| "?".into())
+                        )
+                    },
+                    file: top.file.clone(),
+                    line: top.line,
+                    function: top.func.clone(),
+                    frames: finding_frames,
+                    ..Default::default()
+                });
+                outcome.status = "timeout".into();
+                break;
+            }
+            Err(e) => {
+                outcome.notes.push(format!("lost gdb: {e}"));
+                break;
+            }
+        };
+
+        if stop.exited() {
+            match stop.reason.as_str() {
+                "exited-signalled" => {
+                    outcome.status = "signaled".into();
+                    outcome.signal = stop.signal.clone();
+                }
+                _ => {
+                    outcome.status = "exited".into();
+                    outcome.exit_code = Some(stop.exit_code.unwrap_or(0));
+                }
+            }
+            break;
+        }
+
+        if !modules_seen {
+            modules_seen = collect_modules(&mut gdb, &mut outcome);
+        }
+
+        match stop.reason.as_str() {
+            "breakpoint-hit" => {
+                let kind = stop.breakpoint.and_then(|n| bps.iter().find(|(id, _)| *id == n)).map(|(_, k)| k);
+                match kind {
+                    Some(Bp::Main) => {
+                        outcome.main_addr = stop.frame.as_ref().and_then(|f| f.addr);
+                        let value = gdb.eval("(unsigned long)&main");
+                        if let Some(addr) = value.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                            outcome.main_addr = Some(addr);
+                        }
+                    }
+                    Some(Bp::Probe(i)) => {
+                        let i = *i;
+                        let values: Vec<String> = req.probes[i].exprs.iter().map(|e| gdb.eval(e)).collect();
+                        let probe = &mut outcome.probes[i];
+                        probe.total_hits += 1;
+                        probe.hits.push(Hit { thread: stop.thread.unwrap_or(1), values });
+                        if probe.hits.len() >= req.max_hits {
+                            probe.truncated = true;
+                            if let Some(n) = stop.breakpoint {
+                                let _ = gdb.cmd(&format!("-break-disable {n}"));
+                            }
+                        }
+                    }
+                    Some(Bp::UbsanReport) => {
+                        let frames = gdb.backtrace(24);
+                        ubsan_locals.push(capture_locals(&mut gdb, &frames, 1));
+                        if ubsan_locals.len() >= 20 {
+                            if let Some(n) = stop.breakpoint {
+                                let _ = gdb.cmd(&format!("-break-disable {n}"));
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+            "signal-received" => {
+                let signal = stop.signal.clone().unwrap_or_default();
+                if FATAL_SIGNALS.contains(&signal.as_str()) {
+                    let frames = gdb.backtrace(48);
+                    let locals = capture_locals(&mut gdb, &frames, 4);
+                    let fault = if signal == "SIGSEGV" || signal == "SIGBUS" {
+                        let v = gdb.eval("$_siginfo._sifields._sigfault.si_addr");
+                        (!v.starts_with("<error")).then_some(v)
+                    } else {
+                        None
+                    };
+                    crash = Some((stop, frames, locals, fault));
+                    outcome.status = "signaled".into();
+                    outcome.signal = Some(signal);
+                    break;
+                }
+                // Anything else is the program's own business: deliver it and go on.
+            }
+            _ => {}
+        }
+        if let Err(e) = gdb.cmd_timeout("-exec-continue", Duration::from_secs(30)) {
+            outcome.notes.push(format!("could not continue: {e}"));
+            break;
+        }
+    }
+    outcome.duration_ms = started.elapsed().as_millis() as u64;
+    gdb.shutdown();
+    drop(qemu);
+
+    outcome.stdout_tail = tail(&stdout_path, 4000);
+    // The emulator announces on stderr that the debugger ended it; that is not output of
+    // the program.
+    outcome.stderr_tail = tail(&stderr_path, 4000)
+        .lines()
+        .filter(|l| !l.contains("QEMU: Terminated via GDBstub"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+
+    // Sanitizer reports, from the log files (log_path) or, failing that, stderr.
+    let mut logs = String::new();
+    if let Ok(entries) = std::fs::read_dir(&req.scratch) {
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                name.starts_with("asan.") || name.starts_with("ubsan.") || name.starts_with("tsan.")
+            })
+            .collect();
+        paths.sort();
+        for p in paths {
+            logs.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
+            logs.push('\n');
+        }
+    }
+    if logs.trim().is_empty() {
+        logs = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    }
+    let reports = sanitizer::parse_reports(&logs);
+    let mut ubsan_index = 0;
+    let mut sanitizer_abort = false;
+    for report in reports {
+        let facet = report.facet.clone();
+        let mut finding = report.into_finding(None, None);
+        match facet.as_str() {
+            "ubsan" => {
+                if let Some(locals) = ubsan_locals.get(ubsan_index) {
+                    finding.frames.extend(locals.iter().cloned());
+                }
+                ubsan_index += 1;
+            }
+            "asan" => {
+                // ASan aborts at its first error: the crash state GDB captured belongs to it.
+                if let Some((_, frames, locals, _)) = &crash {
+                    if !sanitizer_abort {
+                        finding.frames.extend(locals.iter().cloned());
+                        let _ = frames;
+                    }
+                }
+                sanitizer_abort = true;
+            }
+            _ => {}
+        }
+        outcome.findings.push(finding);
+    }
+
+    if let Some((stop, frames, locals, fault)) = crash {
+        if sanitizer_abort && stop.signal.as_deref() == Some("SIGABRT") {
+            outcome.status = "sanitizer".into();
+        } else {
+            let top = user_frames(&frames).next().or(frames.first()).cloned().unwrap_or_default();
+            let signal = stop.signal.clone().unwrap_or_else(|| "signal".into());
+            // A program counter outside every module means control flow itself was
+            // corrupted; say so instead of presenting garbage frames as a stack.
+            let wild = frames.first().map(|f| f.func.is_none() && f.module.is_none()).unwrap_or(true);
+            let mut message = if wild {
+                format!(
+                    "{signal}: execution reached {:#x}, which is not inside any loaded module (wild jump or \
+                     corrupted return address); the stack below is not reliable",
+                    frames.first().and_then(|f| f.addr).unwrap_or(0)
+                )
+            } else {
+                format!("{signal} in {}", top.func.clone().unwrap_or_else(|| "?".into()))
+            };
+            if let (false, Some(addr)) = (wild, &fault) {
+                message.push_str(&format!(" (fault address {addr})"));
+            }
+            let mut finding_frames = backtrace_frames("crash", &frames);
+            finding_frames.extend(locals);
+            outcome.findings.push(NewFinding {
+                facet: "crash".into(),
+                rule: signal,
+                severity: "error".into(),
+                message,
+                file: top.file.clone(),
+                line: top.line,
+                function: top.func.clone(),
+                frames: finding_frames,
+                ..Default::default()
+            });
+        }
+    } else if outcome.status == "exited" && outcome.findings.iter().any(|f| f.facet == "tsan" || f.facet == "asan") {
+        outcome.status = "sanitizer".into();
+    }
+    Ok(outcome)
+}
+
+/// Shared libraries loaded so far. Returns false when the list is not available yet.
+fn collect_modules(gdb: &mut Gdb, outcome: &mut RunOutcome) -> bool {
+    let Ok(record) = gdb.cmd("-file-list-shared-libraries") else { return false };
+    let libs = record.data.list("shared-libraries");
+    if libs.is_empty() {
+        return false;
+    }
+    outcome.modules.clear();
+    for lib in libs {
+        let path = lib.str("host-name").or_else(|| lib.str("target-name")).unwrap_or("").to_string();
+        let from = lib.list("ranges").first().and_then(|r| r.addr("from"));
+        if let (false, Some(range_start)) = (path.is_empty(), from) {
+            outcome.modules.push(Module { path, range_start });
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_probe_specs() {
+        let p = ProbeSpec::parse("vec.c:35: i, sum, a->data[i] if i > 100").unwrap();
+        assert_eq!(p.location, "vec.c:35");
+        assert_eq!(p.exprs, ["i", "sum", "a->data[i]"]);
+        assert_eq!(p.condition.as_deref(), Some("i > 100"));
+
+        let p = ProbeSpec::parse("vec_dot").unwrap();
+        assert_eq!((p.location.as_str(), p.exprs.len(), p.condition), ("vec_dot", 0, None));
+
+        let p = ProbeSpec::parse("main.c:20: f(a, b), s[1], \"x,y\"").unwrap();
+        assert_eq!(p.exprs, ["f(a, b)", "s[1]", "\"x,y\""]);
+        assert!(ProbeSpec::parse(": x").is_err());
+    }
+
+    #[test]
+    fn quotes_for_the_shell() {
+        assert_eq!(shell_quote("plain-arg_1.txt"), "plain-arg_1.txt");
+        assert_eq!(shell_quote("two words"), "'two words'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote(""), "''");
+    }
+}
