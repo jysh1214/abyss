@@ -2,6 +2,7 @@
 //! everything that reads the report (CLI, TUI) goes through the queries in [`views`].
 
 pub mod project;
+pub mod relocate;
 pub mod views;
 
 use anyhow::{bail, Context, Result};
@@ -9,7 +10,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use rusqlite;
 
@@ -20,6 +21,12 @@ const SCHEMA: &str = include_str!("schema.sql");
 pub struct Db {
     pub conn: Connection,
     file_ids: RefCell<HashMap<String, i64>>,
+    /// The directory the report file is in (`.abyss`); none for a report in memory.
+    dir: Option<PathBuf>,
+    /// The project root the report belongs to now, and the roots it was written under
+    /// before (all without a trailing slash). Set when the report is opened for writing;
+    /// see [`relocate::settle`].
+    roots: RefCell<Option<(String, Vec<String>)>>,
 }
 
 pub fn now() -> i64 {
@@ -36,14 +43,18 @@ impl Db {
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
-        Self::init(conn, true)
+        let mut db = Self::init(conn, true)?;
+        db.dir = path.parent().map(Path::to_path_buf);
+        Ok(db)
     }
 
     /// Open an existing report read-only (the TUI, and queries while a run is recording).
     pub fn open_readonly(path: &Path) -> Result<Db> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .with_context(|| format!("opening {}", path.display()))?;
-        Self::init(conn, false)
+        let mut db = Self::init(conn, false)?;
+        db.dir = path.parent().map(Path::to_path_buf);
+        Ok(db)
     }
 
     pub fn open_in_memory() -> Result<Db> {
@@ -76,13 +87,46 @@ impl Db {
         if writable {
             conn.pragma_update(None, "synchronous", "NORMAL")?;
         }
-        Ok(Db { conn, file_ids: RefCell::new(HashMap::new()) })
+        Ok(Db { conn, file_ids: RefCell::new(HashMap::new()), dir: None, roots: RefCell::new(None) })
+    }
+
+    /// Tell the report which project root it belongs to and which it had before.
+    pub fn set_roots(&self, here: String, former: Vec<String>) {
+        *self.roots.borrow_mut() = Some((here, former));
+        self.file_ids.borrow_mut().clear();
+    }
+
+    /// A path as it is to be recorded: one under a root the project used to have is the
+    /// same file under the root it has now. Binaries built before a move still name
+    /// their sources by the old location, in their debug info.
+    pub fn localize(&self, path: &str) -> String {
+        if let Some((here, former)) = self.roots.borrow().as_ref() {
+            for old in former {
+                if let Some(rest) = path.strip_prefix(old.as_str()) {
+                    if rest.is_empty() || rest.starts_with('/') {
+                        return format!("{here}{rest}");
+                    }
+                }
+            }
+        }
+        path.to_string()
+    }
+
+    /// The report directory (`.abyss`) this report is in, if it is a file on disk.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
     }
 
     /// Id for a source file path, inserting it on first use.
     pub fn file_id(&self, path: &str) -> Result<i64> {
         if let Some(id) = self.file_ids.borrow().get(path) {
             return Ok(*id);
+        }
+        let recorded = self.localize(path);
+        if recorded != path {
+            let id = self.file_id(&recorded)?;
+            self.file_ids.borrow_mut().insert(path.to_string(), id);
+            return Ok(id);
         }
         self.conn.execute("INSERT OR IGNORE INTO file(path) VALUES (?1)", params![path])?;
         let id: i64 =
@@ -186,11 +230,13 @@ impl Db {
     /// Insert a finding and its frames. Returns the new id.
     pub fn add_finding(&self, f: &NewFinding) -> Result<i64> {
         let file_id = self.opt_file_id(f.file.as_deref())?;
+        // The same defect must get the same fingerprint wherever the project is: the
+        // file is named the way it is recorded.
         let fingerprint = format!(
             "{}|{}|{}|{}|{}",
             f.facet,
             f.rule,
-            f.file.as_deref().unwrap_or(""),
+            f.file.as_deref().map(|p| self.localize(p)).unwrap_or_default(),
             f.line.unwrap_or(0),
             f.function.as_deref().unwrap_or("")
         );

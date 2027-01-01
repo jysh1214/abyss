@@ -34,6 +34,11 @@ pub fn index_binary(db: &Db, variant_id: Option<i64>, path: &Path) -> Result<Bin
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let image = Image::load(&path)?;
     let path_text = path.to_string_lossy().to_string();
+    // A binary of the project that is not inside the report directory gets a copy there,
+    // so the report can be read (disassembly, pseudo-C) where that file is not.
+    if variant_id.is_some() {
+        abyss_db::relocate::keep_binary(db, &path, &image.build_id);
+    }
 
     if variant_id.is_none() {
         if let Some(id) = db.scalar_i64(
@@ -232,6 +237,7 @@ pub fn index_binary(db: &Db, variant_id: Option<i64>, path: &Path) -> Result<Bin
         }
     }
     tx.commit()?;
+    abyss_db::relocate::drop_unused_objects(db);
     Ok(stats)
 }
 

@@ -56,7 +56,7 @@ pub fn fn_list(project: &Project, sel: &Sel, out: &Out, grep: Option<&str>, sort
         println!(
             "({} of {}; cx = source complexity, frame = stack bytes, missed = missed optimizations, self_pct = latest profile)",
             scope.variant,
-            project.short(&binary.path)
+            out.short(&binary.path)
         );
     }
     Ok(())
@@ -176,7 +176,7 @@ pub fn src(project: &Project, sel: &Sel, out: &Out, location: &str) -> Result<()
     let db = project.open_db_readonly()?;
     let scope = sel.scope(&db)?;
     let sections = views::source_line_sections(&db, &scope, file, line, out.rows(20))?;
-    let text = source_text(&db, file, line);
+    let text = source_text(&db, out.places(), file, line);
     let heading = match text {
         Some(t) => format!("{file}:{line}  {t}"),
         None => format!("{file}:{line}"),
@@ -185,16 +185,16 @@ pub fn src(project: &Project, sel: &Sel, out: &Out, location: &str) -> Result<()
     Ok(())
 }
 
-/// The text of one source line, if the file is still where the build saw it.
-pub fn source_text(db: &Db, file_suffix: &str, line: i64) -> Option<String> {
+/// The text of one source line, if the file or a kept copy of it is on this machine.
+pub fn source_text(db: &Db, places: &abyss_db::relocate::Places, file_suffix: &str, line: i64) -> Option<String> {
     let path = db
         .scalar_text(
             "SELECT path FROM file WHERE path = ?1 OR path LIKE '%/' || ?1 ORDER BY length(path) LIMIT 1",
             &[abyss_db::text(file_suffix)],
         )
         .ok()??;
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines().nth((line - 1).max(0) as usize).map(|l| l.trim().to_string())
+    let bytes = std::fs::read(places.source(&path)?).ok()?;
+    String::from_utf8_lossy(&bytes).lines().nth((line - 1).max(0) as usize).map(|l| l.trim().to_string())
 }
 
 /// `abyss what 0x401136`

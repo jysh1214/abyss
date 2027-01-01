@@ -29,6 +29,21 @@ tool at the moment they matter; they are collected here so they can be read in a
 - UBSan findings get the local variables of the faulting frame for the first 20 reports
   of a run only.
 
+## A report that was copied or moved
+
+- A report written before abyss kept copies (`.abyss/sources/`, `.abyss/objects/`) shows
+  no source text away from home, and cannot disassemble a binary that was not inside
+  `.abyss`. One more `abyss build` or `abyss index` at home adds the copies.
+- Source files larger than 4 MiB are not copied into the report directory. Libraries
+  (`libc` and the like) are not copied either: the report has their function names, and
+  the commands that disassemble look at the project's own binaries only.
+- The copies are of the files as they were when last recorded (build, index or run),
+  not a history: a later build replaces them.
+- The copy carries the source files it names, including ones outside the project. Treat
+  `.abyss` like the sources themselves when deciding where it may go.
+- `config.json` in the copy still names the tools of the machine it came from. Reading
+  does not use it; running or building does.
+
 ## RISC-V
 
 - On an x86-64 host, RISC-V programs run in QEMU user mode behind its gdbstub. That stub

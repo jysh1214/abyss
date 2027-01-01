@@ -50,7 +50,7 @@ abyss --help
 
 - [docs/usage.md](docs/usage.md): building a project, running workloads per variant,
   long-running programs (daemons, servers), probes, debug sessions, profiles, reading
-  the report, the terminal UI
+  the report (also from a copy of `.abyss` on another machine), the terminal UI
 - [docs/limits.md](docs/limits.md): what abyss does not do, or does only approximately
 - [docs/internals.md](docs/internals.md): how it works, supporting another LLVM version,
   tests

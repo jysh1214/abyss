@@ -3,13 +3,13 @@
 use crate::out::Out;
 use crate::show::Sel;
 use abyss_db::project::Project;
+use abyss_db::relocate::Places;
 use abyss_db::views::{self, FunctionRef};
 use abyss_db::Db;
 use abyss_decomp::{InsnKind, Options};
 use abyss_elf::{Image, ImageContext};
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
-use std::path::Path;
 
 struct Target {
     image: Image,
@@ -18,17 +18,38 @@ struct Target {
     scope: views::Scope,
 }
 
-fn load(db: &Db, sel: &Sel, name: &str) -> Result<Target> {
+/// The file of an indexed binary, from wherever it is on this machine: its recorded
+/// path, its place in a project that has moved, or the copy kept in the report directory.
+fn load_image(places: &Places, binary: &views::BinaryRef) -> Result<Image> {
+    let shown = places.short(&binary.path);
+    let mut changed = false;
+    let mut unreadable = None;
+    for path in places.binary(&binary.path, &binary.build_id) {
+        match Image::load(&path) {
+            Ok(image) if image.build_id == binary.build_id => return Ok(image),
+            Ok(_) => changed = true,
+            Err(e) => unreadable = Some(e),
+        }
+    }
+    Err(if changed {
+        anyhow!("{shown} changed since it was indexed (build id differs); run `abyss build` or `abyss index` again")
+    } else if let Some(e) = unreadable {
+        e
+    } else if places.moved() {
+        anyhow!(
+            "{shown} is not on this machine, and the report directory holds no copy of it; the report was written \
+             elsewhere, by an abyss that did not keep one (index the binary again there, then copy .abyss)"
+        )
+    } else {
+        anyhow!("{shown} is missing (deleted or moved since it was indexed); run `abyss build` or `abyss index` again")
+    })
+}
+
+fn load(db: &Db, sel: &Sel, places: &Places, name: &str) -> Result<Target> {
     let scope = sel.scope(db)?;
     let binary = views::resolve_binary(db, &scope, sel.binary)?;
     let function = views::find_function(db, binary.id, name)?;
-    let image = Image::load(Path::new(&binary.path))?;
-    if image.build_id != binary.build_id {
-        return Err(anyhow!(
-            "{} changed since it was indexed (build id differs); run `abyss build` or `abyss index` again",
-            binary.path
-        ));
-    }
+    let image = load_image(places, &binary)?;
     let code = image
         .read(function.addr, function.size as usize)
         .ok_or_else(|| anyhow!("the bytes of {} are not in the file", function.display))?
@@ -46,23 +67,25 @@ fn name_for(image: &Image, addr: u64) -> Option<String> {
 }
 
 /// Source text of the lines a function was compiled from, keyed by (file, line).
-struct Sources {
+struct Sources<'a> {
+    places: &'a Places,
     files: HashMap<String, Option<Vec<String>>>,
 }
 
-impl Sources {
+impl Sources<'_> {
     fn line(&mut self, file: &str, line: i64) -> Option<String> {
-        let lines = self
-            .files
-            .entry(file.to_string())
-            .or_insert_with(|| std::fs::read_to_string(file).ok().map(|t| t.lines().map(|l| l.to_string()).collect()));
+        let places = self.places;
+        let lines = self.files.entry(file.to_string()).or_insert_with(|| {
+            let path = places.source(file)?;
+            std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).lines().map(|l| l.to_string()).collect())
+        });
         lines.as_ref()?.get((line - 1).max(0) as usize).cloned()
     }
 }
 
 pub fn dis(project: &Project, sel: &Sel, out: &Out, name: &str, with_source: bool) -> Result<()> {
     let db = project.open_db_readonly()?;
-    let t = load(&db, sel, name)?;
+    let t = load(&db, sel, out.places(), name)?;
     let insns = abyss_decomp::disassemble(t.image.arch, &t.code, t.function.addr);
 
     // Line table rows covering the function, and samples per address if a profile exists.
@@ -116,7 +139,7 @@ pub fn dis(project: &Project, sel: &Sel, out: &Out, name: &str, with_source: boo
     if total_samples > 0 {
         println!("samples column: self samples of profile run {} ({total_samples} in this function)", profile.unwrap_or(0));
     }
-    let mut sources = Sources { files: HashMap::new() };
+    let mut sources = Sources { places: out.places(), files: HashMap::new() };
     let mut last_line: Option<(String, i64)> = None;
     let mut last_inline = String::new();
     for insn in shown {
@@ -173,7 +196,7 @@ pub fn dis(project: &Project, sel: &Sel, out: &Out, name: &str, with_source: boo
 
 pub fn dec(project: &Project, sel: &Sel, out: &Out, name: &str, addrs: bool, lines: bool) -> Result<()> {
     let db = project.open_db_readonly()?;
-    let t = load(&db, sel, name)?;
+    let t = load(&db, sel, out.places(), name)?;
     let debug = if t.image.has_dwarf { t.image.debug().ok() } else { None };
     let info = debug.as_ref().and_then(|d| d.function_at(t.function.addr));
     let empty_types = abyss_decomp::TypeTable::default();
@@ -223,7 +246,7 @@ pub fn dec(project: &Project, sel: &Sel, out: &Out, name: &str, addrs: bool, lin
 
 pub fn cfg(project: &Project, sel: &Sel, out: &Out, name: &str) -> Result<()> {
     let db = project.open_db_readonly()?;
-    let t = load(&db, sel, name)?;
+    let t = load(&db, sel, out.places(), name)?;
     let ctx = ImageContext { image: &t.image, debug: None };
     let blocks = abyss_decomp::control_flow(t.image.arch, &t.code, t.function.addr, &ctx);
     let rows = blocks

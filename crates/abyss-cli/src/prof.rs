@@ -457,9 +457,11 @@ pub fn lines(project: &Project, out: &Out, revision: Option<&str>, variant: Opti
     table.cols.push("source".into());
     for row in &mut table.rows {
         let text = match (row[3].as_str(), row[0].as_i64()) {
-            (Some(file), Some(line)) => std::fs::read_to_string(file)
-                .ok()
-                .and_then(|t| t.lines().nth((line - 1).max(0) as usize).map(|l| l.trim().to_string()))
+            (Some(file), Some(line)) => out
+                .places()
+                .source(file)
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| String::from_utf8_lossy(&bytes).lines().nth((line - 1).max(0) as usize).map(|l| l.trim().to_string()))
                 .unwrap_or_default(),
             _ => String::new(),
         };

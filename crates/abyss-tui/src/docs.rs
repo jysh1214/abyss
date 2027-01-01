@@ -874,8 +874,9 @@ pub fn remark_doc(row: &[Cell], width: usize, short: &Short) -> Vec<Line> {
     d.blank();
     d.para(1, &short.path(&get(5).show()), S::Plain, None);
     if let Some((file, line)) = loc.as_deref().and_then(text::split_loc) {
-        let readable = std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() < (64 << 20));
-        match readable.then(|| std::fs::read(file)).and_then(|r| r.ok()).map(|b| String::from_utf8_lossy(&b).into_owned()) {
+        // The file itself, or the copy of it that travels with the report.
+        let here = short.source(file).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() < (64 << 20)));
+        match here.and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()) {
             Some(body) => {
                 d.heading(&format!("{}:{line}", short.path(file)), S::Bold);
                 let first = (line - 4).max(1);

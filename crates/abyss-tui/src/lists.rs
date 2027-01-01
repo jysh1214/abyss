@@ -7,23 +7,37 @@ use crate::theme::S;
 use abyss_db::{Cell, Table};
 use std::collections::HashSet;
 
-/// Paths inside the project are shown relative to its root, like the CLI does.
+/// Paths inside the project are shown relative to its root, like the CLI does. This is
+/// also where a path the report names is turned into a file of this machine: the report
+/// may have been written somewhere else.
 #[derive(Debug, Clone)]
 pub struct Short {
-    root: String,
+    places: abyss_db::relocate::Places,
 }
 
 impl Short {
-    pub fn new(root: &std::path::Path) -> Short {
-        Short { root: format!("{}/", root.to_string_lossy()) }
+    /// For a project's report, wherever it was written.
+    pub fn for_project(project: &abyss_db::project::Project) -> Short {
+        Short { places: abyss_db::relocate::Places::open(project) }
     }
 
     pub fn path(&self, s: &str) -> String {
-        if self.root.len() > 1 && s.contains(&self.root) {
-            s.replace(&self.root, "")
-        } else {
-            s.to_string()
-        }
+        self.places.short(s)
+    }
+
+    /// True when the report was written under another project root than this one.
+    pub fn moved(&self) -> bool {
+        self.places.moved()
+    }
+
+    /// The source file a recorded path stands for on this machine.
+    pub fn source(&self, stored: &str) -> Option<String> {
+        self.places.source(stored).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// The files that may be the recorded binary, best first; the build id decides.
+    pub fn binary(&self, stored: &str, build_id: &str) -> Vec<String> {
+        self.places.binary(stored, build_id).into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
     }
 }
 

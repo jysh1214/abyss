@@ -203,7 +203,7 @@ fn known_binaries(project: &Project, revision: &str, variant: &str) -> Vec<PathB
 /// latest revision. With `all`, remove every variant and the report itself.
 pub fn cmd_clean(project: &Project, variant: Option<&str>, all: bool) -> Result<()> {
     if all {
-        for name in ["variants", "runs", "sessions", "shims"] {
+        for name in ["variants", "runs", "sessions", "shims", "sources", "objects"] {
             let _ = std::fs::remove_dir_all(project.dir.join(name));
         }
         for name in ["report.db", "report.db-wal", "report.db-shm"] {
@@ -283,6 +283,7 @@ pub fn record_build(project: &Project, spec: &VariantSpec, revision: &str, tc: &
     for skipped in facts.skipped.iter().take(5) {
         text.push_str(&format!("  warning: {skipped}\n"));
     }
+    crate::run::keep_sources(&db);
     Ok(text)
 }
 
@@ -304,6 +305,7 @@ pub fn cmd_index(project: &Project, variant: &str, revision: Option<&str>, paths
             s.lines
         );
     }
+    crate::run::keep_sources(&db);
     Ok(())
 }
 

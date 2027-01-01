@@ -2,6 +2,7 @@
 //! shown relative to the project root.
 
 use abyss_db::project::Project;
+use abyss_db::relocate::Places;
 use abyss_db::views::Q;
 use abyss_db::{Cell, Db, Table};
 use anyhow::Result;
@@ -11,12 +12,17 @@ pub struct Out {
     pub limit: Option<usize>,
     pub offset: usize,
     pub wide: bool,
-    root: String,
+    /// Where the report's files are on this machine, and how its paths are shown.
+    places: Places,
 }
 
 impl Out {
     pub fn new(project: &Project, json: bool, limit: Option<usize>, offset: usize, wide: bool) -> Out {
-        Out { json, limit, offset, wide, root: format!("{}/", project.root.to_string_lossy()) }
+        Out { json, limit, offset, wide, places: Places::open(project) }
+    }
+
+    pub fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Row limit for listings: `--limit`, else `default`.
@@ -24,16 +30,17 @@ impl Out {
         self.limit.unwrap_or(default)
     }
 
+    /// Paths inside the project, relative to its root.
     pub fn short(&self, text: &str) -> String {
-        text.replace(&self.root, "")
+        self.places.short(text)
     }
 
     fn shorten(&self, table: &mut Table) {
         for row in &mut table.rows {
             for cell in row {
                 if let Cell::Text(s) = cell {
-                    if s.contains(&self.root) {
-                        *s = s.replace(&self.root, "");
+                    if s.contains('/') {
+                        *s = self.places.short(s);
                     }
                 }
             }

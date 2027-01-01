@@ -260,6 +260,45 @@ Every listing is bounded (`--limit`, `--offset`) and says how many rows it left 
 | `runs`, `runs show <id>`, `probe <id>` | recorded runs |
 | `query "<SQL>"`, `schema` | the SQLite report itself |
 
+## Reading a report somewhere else
+
+The `.abyss` directory is the report, and it can be copied: to another directory, to
+another machine, to a machine of another architecture.
+
+```sh
+scp -r build-host:/work/app/.abyss ./app-report/     # then, here:
+abyss -C app-report status
+abyss -C app-report dis parse_header
+abyss -C app-report tui
+```
+
+Everything that reads the report works from the copy alone and prints what it prints at
+home: listings, findings with their stacks, profiles, disassembly with source lines,
+pseudo-C, the terminal UI. The machine that reads needs `abyss` and nothing else: no
+clang, no GDB, not the project's sources.
+
+- **What travels with it.** Besides the report itself: the binaries `abyss build` put in
+  `.abyss`, a copy of every other binary of the project that was indexed
+  (`.abyss/objects/`), and a copy of every source file the report names that existed
+  when it was recorded (`.abyss/sources/`, files up to 4 MiB). That includes files
+  outside the project that the binaries name in their debug info, such as system
+  headers and, for a sanitizer build, the sources of the sanitizer runtime if they are
+  on the build machine.
+- **Copy it when no abyss command is writing to it**, and take the whole directory.
+- **Paths** are shown relative to the project, as at home, wherever the copy is.
+- **The project with its sources can be moved or copied as well.** The sources next to
+  the report are then the ones shown. The first command that writes to the report in
+  its new place (`build`, `index`, `run`, `prof record`) makes the report belong there
+  and says so; what is found afterwards, also by binaries built before the move, is
+  recorded under the new location, so a defect found before and after is one finding.
+- **A report written by an earlier abyss** has no such copies. Its binaries inside
+  `.abyss` are still found after a move, but a binary elsewhere and the source text are
+  not. Running `abyss build` (or `abyss index` for a binary indexed by hand) once more
+  at home adds them.
+- **To run or build on the other machine**, that machine needs its own setup
+  (`abyss init --clang ...`): `config.json` names tools by their paths on the machine
+  the report came from.
+
 ## The terminal UI
 
 `abyss tui` shows the same report to a person and re-reads it every couple of seconds,

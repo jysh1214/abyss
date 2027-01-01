@@ -38,6 +38,15 @@ fn read_regular(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| e.to_string())
 }
 
+/// Read a source file the report names, from wherever it is on this machine: its
+/// recorded path, its place in a project that has moved, or the copy kept with the report.
+fn read_source(short: &Short, file: &str) -> Result<Vec<u8>, String> {
+    match short.source(file) {
+        Some(path) => read_regular(&path),
+        None => Err("it is not on this machine, and the report directory holds no copy of it".to_string()),
+    }
+}
+
 // ------------------------------------------------------------------------ guarded calls
 
 thread_local! {
@@ -120,25 +129,37 @@ impl ImageCache {
     /// The ELF image for a binary of the report, or why it cannot be used: the file is
     /// gone, unreadable, or is no longer the build that was indexed.
     pub fn get(&mut self, binary: &BinaryRef, short: &Short) -> Result<&mut Loaded, String> {
-        let stamp = file_stamp(&binary.path);
+        // The file may be at its recorded path, at its place in a project that has
+        // moved, or a copy kept in the report directory; the first that is there is the
+        // one whose change is watched for.
+        let candidates = short.binary(&binary.path, &binary.build_id);
+        let stamp = candidates.first().and_then(|file| file_stamp(file));
         let fresh = self
             .slot
             .as_ref()
             .is_some_and(|s| s.path == binary.path && s.build_id == binary.build_id && s.stamp == stamp);
         if !fresh {
             let shown = short.path(&binary.path);
-            let loaded = if stamp.is_none() {
-                Err(format!("{shown} is missing (deleted or moved since it was indexed); run `abyss build` again"))
+            let mut loaded = Err(if short.moved() {
+                format!("{shown} is not on this machine, and the report directory holds no copy of it")
             } else {
-                match guarded("loading the binary", || Image::load(Path::new(&binary.path))) {
-                    Err(e) => Err(e),
-                    Ok(Err(e)) => Err(format!("{e:#}")),
-                    Ok(Ok(image)) if image.build_id != binary.build_id => Err(format!(
-                        "{shown} changed since it was indexed (build id differs); run `abyss build` or `abyss index` again"
-                    )),
-                    Ok(Ok(image)) => Ok(Loaded { image, debug: None }),
+                format!("{shown} is missing (deleted or moved since it was indexed); run `abyss build` again")
+            });
+            for file in &candidates {
+                match guarded("loading the binary", || Image::load(Path::new(file))) {
+                    Err(e) => loaded = Err(e),
+                    Ok(Err(e)) => loaded = Err(format!("{e:#}")),
+                    Ok(Ok(image)) if image.build_id != binary.build_id => {
+                        loaded = Err(format!(
+                            "{shown} changed since it was indexed (build id differs); run `abyss build` or `abyss index` again"
+                        ));
+                    }
+                    Ok(Ok(image)) => {
+                        loaded = Ok(Loaded { image, debug: None });
+                        break;
+                    }
                 }
-            };
+            }
             self.slot = Some(Slot { path: binary.path.clone(), build_id: binary.build_id.clone(), stamp, loaded });
         }
         match self.slot.as_mut() {
@@ -285,7 +306,7 @@ pub fn build_source(
     };
     let shown_file = ctx.short.path(file);
     data.title = shown_file.clone();
-    let body = match read_regular(file) {
+    let body = match read_source(ctx.short, file) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) => {
             data.lines = vec![
@@ -562,7 +583,7 @@ pub fn build_disasm(ctx: &CodeCtx, f: &FunctionRef, image: &Image, prof_run: Opt
                 let src = sources
                     .entry(file.clone())
                     .or_insert_with(|| {
-                        let bytes = read_regular(file).ok()?;
+                        let bytes = read_source(ctx.short, file).ok()?;
                         Some(String::from_utf8_lossy(&bytes).lines().map(|l| l.to_string()).collect())
                     })
                     .as_ref()

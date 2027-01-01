@@ -42,7 +42,12 @@ tables of a report.
   variants/<variant>/links.jsonl  link steps seen in the last build
   runs/                       full output of recorded runs and profiles
   sessions/                   logs of debug sessions
+  sources/                    copies of the source files the report names
+  objects/<build id>          copies of project binaries that are not inside .abyss
 ```
+
+`sources/` and `objects/` are what lets a copy of `.abyss` be read without the project;
+see "A report that is read somewhere else" below.
 
 Outside the project: compiled plugins are cached in `~/.cache/abyss`, and the terminal
 UI's pane arrangement is in `~/.config/abyss/tui.json`.
@@ -84,6 +89,35 @@ clang plugin with the host C++ compiler against the headers of the configured LL
 QEMU plugin against the emulator's `qemu-plugin.h`.
 
 ## Long-running programs
+## A report that is read somewhere else
+
+The report names files by absolute path: the binaries it indexed and the sources they
+were compiled from. `abyss-db/src/relocate.rs` makes a copied or moved `.abyss` readable
+all the same, in two parts.
+
+- **The directory carries what the views read.** `index_binary` copies a binary of the
+  project that is outside `.abyss` to `.abyss/objects/<build id>`; binaries that
+  `abyss build` put in `.abyss/variants/*/build` are there already. Every command that
+  may add files to the report ends by copying the source files it names to
+  `.abyss/sources/` (`root/<path in the project>` or `abs/<absolute path>`), only those
+  that changed.
+- **Recorded paths are mapped when a file is opened.** The report records the project
+  root it was written under (`meta.project_root`; for an older report the location of
+  its binaries tells). `Places` turns a recorded path into a file here: for a file of
+  the project, its place under the root as it is now, then the kept copy; for a file
+  outside, the kept copy, then the path itself. For a binary the build id decides
+  whether a candidate is the one. `Places::short` shortens paths under either root, so
+  the output does not depend on where the report is. The CLI (`Out`) and the TUI
+  (`Short`) both go through it; nothing is written when a report is only read.
+
+When a report is opened for writing under another root than it records, `settle`
+rewrites the recorded paths to the new root once, and adds the old root to
+`meta.former_roots`. From then on a path that arrives under a former root is recorded
+under the current one (`Db::localize`, applied where file paths are interned and where a
+finding's fingerprint is made). That matters because a binary built before the move
+still names its sources by the old location in its debug info, and would otherwise
+bring the old paths back with every run.
+
 
 `abyss-gdb/src/serve.rs` holds the schedule of a served run (`--for`, `--while`): ready,
 client command, stop signal, grace period. `Driver::step` is asked regularly by whoever
@@ -202,7 +236,8 @@ tests/matrix.sh /path/to/llvm-22.1.6 /path/to/llvm-23.1.0     # every supported 
 
 `tests/e2e.sh` copies `examples/demo` to a scratch directory, builds it in several
 variants, runs it under GDB, profiles it, opens a debug session, and checks what abyss
-reports. It then does the same for a long-running program: `tests/daemon/srvd.c`, a TCP
+reports. It copies the report directory elsewhere, puts the project out of reach, and
+checks that the copy alone prints exactly what was printed at home. It then does the same for a long-running program: `tests/daemon/srvd.c`, a TCP
 server on a port of 127.0.0.1, is served, stopped and profiled, also while already
 running. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.

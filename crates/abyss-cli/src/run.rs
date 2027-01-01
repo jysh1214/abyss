@@ -222,6 +222,7 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
             if row[1].show() != image.build_id {
                 eprintln!("abyss: {} changed since it was indexed; indexing it again", project.short(&path_text));
                 binary_id = abyss_index::index_binary(db, Some(scope.variant_id), &path)?.binary_id;
+                keep_sources(db);
             }
             return Ok(Resolved { scope, binary_id, program: given, real_path: path });
         }
@@ -231,6 +232,7 @@ pub fn resolve_program(project: &Project, db: &Db, revision: Option<&str>, varia
         let revision_id = db.ensure_revision(&label)?;
         let variant_id = db.ensure_variant(revision_id, &spec.name, spec.kind.name(), spec.target.name(), "")?;
         let stats = abyss_index::index_binary(db, Some(variant_id), &path)?;
+        keep_sources(db);
         let scope = views::resolve_scope(db, Some(&label), Some(&spec.name))?;
         return Ok(Resolved { scope, binary_id: stats.binary_id, program: given, real_path: path });
     }
@@ -273,6 +275,16 @@ pub fn launcher_for(project: &Project, scope: &Scope) -> Result<Launcher> {
         anyhow!("running a riscv64 program on this host needs qemu-riscv64; run `abyss init --qemu-riscv64 <path>`")
     })?;
     Ok(Launcher::Qemu { qemu, sysroot: config.riscv_sysroot })
+}
+
+/// Copy the source files the report names into the report directory, so that a copy of
+/// `.abyss` can be read where the sources are not. Called after anything that may have
+/// added files to the report; failing to copy never fails the command.
+pub fn keep_sources(db: &Db) {
+    let Some(places) = abyss_db::relocate::Places::of_report(db) else { return };
+    if let Err(e) = places.keep_sources(db) {
+        eprintln!("abyss: could not keep copies of the sources in the report directory: {e:#}");
+    }
 }
 
 pub fn scratch_dir(project: &Project, tag: &str) -> PathBuf {
@@ -374,6 +386,8 @@ pub fn store_run(
             params![run_id, lib_id, module.path, image.bias_from_range_start(module.range_start) as i64],
         )?;
     }
+    // Findings may name files the report did not know yet.
+    keep_sources(db);
     Ok(run_id)
 }
 

@@ -20,10 +20,13 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e.XXXXXX")
 # The long-running program is a project of its own, beside the demo and not inside it:
 # abyss uses the nearest project above the current directory.
 served=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-served.XXXXXX")
+# Where the demo's report directory is copied to, and where the demo is hidden meanwhile.
+copied=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-copied.XXXXXX")
+away="$work.away"
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$served"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -53,6 +56,17 @@ has() {
 
 ok() {
     if [ "$status" -eq 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [$current] exit status $status"; printf '%s\n' "$out" | head -15 | sed 's/^/    /'; fi
+}
+
+# same TEXT: the last output must be exactly TEXT (what the same command printed elsewhere).
+same() {
+    if [ -n "$1" ] && [ "$out" = "$1" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL [$current] the output differs from the one at home:"
+        printf '%s\n' "$out" | head -12 | sed 's/^/    /'
+    fi
 }
 
 if [ -n "$riscv" ]; then
@@ -178,6 +192,45 @@ if [ -n "$riscv" ]; then
 else
     echo "skip: riscv64 (set ABYSS_RISCV_TOOLCHAIN)"
 fi
+
+# ---- the report directory copied elsewhere: everything must read the same from it alone
+# A binary outside .abyss as well: built in the source tree and indexed by hand.
+cd "$work" || exit 2
+"$clang" -O1 -g util.c vec.c shape.c main.c -lm -o demo-intree 2>/dev/null
+run "index in-tree" "$abyss" index -V tsan demo-intree;   ok; has 'indexed demo-intree'
+home_dis=$("$abyss" dis vec_dot 2>&1)
+home_dec=$("$abyss" dec vec_dot 2>&1)
+home_src=$("$abyss" src vec.c:34 2>&1)
+home_asan=$("$abyss" -V asan dis copy_label 2>&1)
+home_intree=$("$abyss" -V tsan dec shape_area 2>&1)
+home_finding=$("$abyss" finding "${id:-0}" 2>&1)
+home_fn=$("$abyss" fn show vec_dot 2>&1)
+overflows=$("$abyss" query "SELECT count(DISTINCT fingerprint) FROM finding WHERE rule = 'heap-buffer-overflow'" 2>&1 | tail -1)
+cp -r "$work/.abyss" "$copied/.abyss"
+# Nothing of the project may be reachable at its old place: the sources, the in-tree
+# binary and the original report directory are all out of the way.
+cd / && mv "$work" "$away" || exit 2
+run "copied: status" "$abyss" -C "$copied" status;                  ok; has 'plain +x86_64|plain +riscv64'
+run "copied: dis" "$abyss" -C "$copied" dis vec_dot;                ok; same "$home_dis"; has '; vec.c:3[0-9]  [a-z]'
+run "copied: dec" "$abyss" -C "$copied" dec vec_dot;                ok; same "$home_dec"
+run "copied: src" "$abyss" -C "$copied" src vec.c:34;               ok; same "$home_src"
+run "copied: dis asan" "$abyss" -C "$copied" -V asan dis copy_label; ok; same "$home_asan"
+run "copied: in-tree binary" "$abyss" -C "$copied" -V tsan dec shape_area; ok; same "$home_intree"
+run "copied: finding" "$abyss" -C "$copied" finding "${id:-0}";     ok; same "$home_finding"
+run "copied: fn show" "$abyss" -C "$copied" fn show vec_dot;        ok; same "$home_fn"
+run "copied: tui" "$abyss" -C "$copied" tui --dump --size 160x45 --keys enter; ok; has 'Disassembly'; has ' [0-9]+ │ '
+# Reading changed nothing; a run in the new place makes the report belong there, and a
+# defect found again by a binary built at home is the same finding, not a new one.
+run "copied: untouched" "$abyss" -C "$copied" query "SELECT value FROM meta WHERE key = 'project_root'"; has "^$work\$"
+run "copied: run" "$abyss" -C "$copied" run -V asan -- demo overflow
+has 'the report was written in'; has 'heap-buffer-overflow +copy_label'
+run "copied: settled" "$abyss" -C "$copied" query "SELECT count(*) FROM file WHERE instr(path, '$work/') > 0"; has '^ *0$'
+run "copied: one finding" "$abyss" -C "$copied" query "SELECT count(DISTINCT fingerprint) FROM finding WHERE rule = 'heap-buffer-overflow'"
+has "^${overflows:-x}\$"
+run "copied: dis after" "$abyss" -C "$copied" dis vec_dot;          ok; same "$home_dis"
+mv "$away" "$work" || exit 2
+# At home nothing changed either.
+run "home again" "$abyss" -C "$work" dis vec_dot;                    ok; same "$home_dis"
 
 # ---- long-running programs: served, then asked to stop
 cp "$here"/tests/daemon/srvd.c "$served"/

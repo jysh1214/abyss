@@ -201,7 +201,7 @@ impl App {
             project: project.clone(),
             opts: opts.clone(),
             theme: Theme::from_env(),
-            short: Short::new(&project.root),
+            short: Short::for_project(project),
             store: Store::new(project),
             scope: None,
             binary: None,
@@ -1040,7 +1040,7 @@ impl App {
             }
         }
         match file {
-            Some(file) if std::path::Path::new(&file).is_file() => self.push(Screen::File(FileScreen::new(file, line))),
+            Some(file) if self.short.source(&file).is_some() => self.push(Screen::File(FileScreen::new(file, line))),
             Some(file) => {
                 self.flash = Some((format!("cannot open {}: no such file on this machine", self.short.path(&file)), S::Warning));
             }

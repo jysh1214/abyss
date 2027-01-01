@@ -186,8 +186,14 @@ impl Project {
         self.dir.join("report.db")
     }
 
+    /// Open the report for writing. A report that was written under another project
+    /// root (the project was moved or copied) is rewritten to this one first.
     pub fn open_db(&self) -> Result<Db> {
-        Db::open(&self.db_path())
+        let db = Db::open(&self.db_path())?;
+        if let Some(from) = crate::relocate::settle(&db, &self.root)? {
+            eprintln!("abyss: the report was written in {from}; its paths now point to {}", self.root.display());
+        }
+        Ok(db)
     }
 
     /// Read-only handle; fails with a hint when nothing has been built yet.
