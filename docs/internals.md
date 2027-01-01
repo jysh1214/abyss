@@ -121,11 +121,17 @@ tools/build-portable.sh riscv64 /path/to/riscv-prefix    # RISC-V, cross-compile
 
 - **No shared libraries are needed where it runs**, only a Linux kernel for that
   architecture. SQLite is compiled in.
+- **The instruction set is a property of the target, not of the optimization level**, so
+  the binary is built optimized. Built without optimization it would use the same
+  instructions and be about five times slower.
 - **The RISC-V binary uses the base instruction set only: RV64GC.** That is what the Rust
-  target `riscv64gc` means, and the bundled C code is compiled with `-march=rv64gc`. The
-  instruction set is a property of the target, not of the optimization level, so the
-  binary is built optimized. It runs on any Linux-capable RISC-V machine, whatever
-  extensions that machine adds (vector, bit manipulation), and uses none of them.
+  target `riscv64gc` means, and the bundled C code is compiled with `-march=rv64gc`. It
+  runs on any Linux-capable RISC-V machine, whatever extensions that machine adds
+  (vector, bit manipulation), and uses none of them.
+- **The x86-64 binary uses the original x86-64 instruction set, up to SSE2**, which every
+  x86-64 processor has (`-C target-cpu=x86-64`, `-march=x86-64`). It does contain a few
+  AVX2 routines for searching bytes, from a library; they are chosen at run time after
+  asking the processor, so they run only where they can.
 - **What abyss calls at run time is still taken from the machine it runs on:** clang and
   a C++ compiler for the plugin, GDB, `perf`. Reading a report, disassembly, pseudo-C and
   the terminal UI need none of them.

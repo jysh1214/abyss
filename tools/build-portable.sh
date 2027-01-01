@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build an abyss binary that can be copied to other machines: statically linked (no
-# shared library of the build machine is needed where it runs), and for RISC-V restricted
-# to the base instruction set RV64GC, which every Linux-capable RISC-V machine has.
+# shared library of the build machine is needed where it runs), and restricted to the
+# base instruction set of its architecture, which every machine of that kind has:
+# RV64GC for RISC-V, the original x86-64 (up to SSE2) for x86.
 #
 #   tools/build-portable.sh                         for this machine's architecture
 #   tools/build-portable.sh riscv64 [TOOLCHAIN]     for RISC-V; TOOLCHAIN is a RISC-V GNU
@@ -12,9 +13,10 @@
 # Needs the static C library (libc.a; some distributions package it separately) and, for
 # a cross build, the Rust target: rustup target add riscv64gc-unknown-linux-gnu
 #
-# The instruction set is fixed by the target, not by the optimization level: the Rust
-# target riscv64gc means RV64GC, and the C code bundled into abyss (SQLite) is compiled
-# with -march=rv64gc so that a C compiler with a richer default cannot add to it.
+# The instruction set is fixed by the target, not by the optimization level, so the
+# binary is built optimized. The Rust targets already mean the base instruction set; it is
+# named again here, for Rust and for the C code bundled into abyss (SQLite), so that
+# neither flags from the environment nor a C compiler with a richer default can add to it.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,9 +41,14 @@ if [ "$arch" = riscv64 ]; then
         export CC_riscv64gc_unknown_linux_gnu="$gcc"
         export AR_riscv64gc_unknown_linux_gnu="$prefix/bin/riscv64-unknown-linux-gnu-ar"
     fi
-elif [ "$host" != "$arch" ]; then
-    echo "cross-building for $arch from $host is not set up" >&2
-    exit 2
+else
+    if [ "$host" != "$arch" ]; then
+        echo "cross-building for $arch from $host is not set up" >&2
+        exit 2
+    fi
+    # Later flags win over earlier ones, such as a target-cpu=native from the environment.
+    export RUSTFLAGS="$RUSTFLAGS -C target-cpu=x86-64"
+    export CFLAGS_x86_64_unknown_linux_gnu="-march=x86-64 -mtune=generic"
 fi
 
 # An explicit --target keeps the static flag away from build scripts and proc macros,
