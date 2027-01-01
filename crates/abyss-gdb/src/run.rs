@@ -7,6 +7,7 @@
 
 use crate::mi::{Frame, Gdb, Stop};
 use crate::sanitizer;
+use crate::serve::{Driver, Serve, Served, Step};
 use abyss_db::{NewFinding, NewFrame};
 use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -108,6 +109,9 @@ pub struct RunRequest {
     /// llvm-symbolizer, so sanitizer reports carry function names and lines.
     pub symbolizer: Option<String>,
     pub stdin: Option<PathBuf>,
+    /// The program does not end by itself: serve, then ask it to stop. `timeout` does not
+    /// apply to such a run; the schedule in here bounds it.
+    pub serve: Option<Serve>,
 }
 
 #[derive(Debug, Clone)]
@@ -137,7 +141,8 @@ pub struct Module {
 
 #[derive(Debug, Clone, Default)]
 pub struct RunOutcome {
-    /// exited | signaled | sanitizer | timeout | error
+    /// exited | signaled | sanitizer | timeout | error | stopped (ended because abyss
+    /// asked it to, after serving)
     pub status: String,
     pub exit_code: Option<i32>,
     pub signal: Option<String>,
@@ -150,6 +155,8 @@ pub struct RunOutcome {
     /// Run-time address of `main`, to derive the executable's load base.
     pub main_addr: Option<u64>,
     pub notes: Vec<String>,
+    /// How serving went, for a run of a long-running program.
+    pub served: Option<Served>,
 }
 
 const FATAL_SIGNALS: [&str; 7] = ["SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT", "SIGSYS", "SIGTRAP"];
@@ -249,6 +256,55 @@ enum Bp {
 
 pub struct QemuGuard(Option<Child>);
 
+impl QemuGuard {
+    /// How the emulator ended, if it has (it is given a moment to).
+    fn ending(&mut self) -> Option<std::process::ExitStatus> {
+        let child = self.0.as_mut()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                _ => return None,
+            }
+        }
+    }
+}
+
+/// Record how the program ended from a stop for which `Stop::exited` is true.
+fn record_exit(stop: &Stop, qemu: &mut QemuGuard, outcome: &mut RunOutcome) {
+    use std::os::unix::process::ExitStatusExt;
+    match stop.reason.as_str() {
+        "exited-signalled" => {
+            outcome.status = "signaled".into();
+            outcome.signal = stop.signal.clone();
+        }
+        // The emulator went away together with the program, which is what it does when
+        // a signal ends the program: its own exit status says which.
+        "exited-unreported" => match qemu.ending() {
+            Some(status) => match status.signal() {
+                Some(signal) => {
+                    outcome.status = "signaled".into();
+                    outcome.signal = Some(crate::serve::signal_name(signal));
+                }
+                None => {
+                    outcome.status = "exited".into();
+                    outcome.exit_code = status.code();
+                }
+            },
+            None => {
+                outcome.status = "exited".into();
+                outcome.exit_code = stop.exit_code;
+                outcome.notes.push("the program is gone, but the debugger was not told how it ended".into());
+            }
+        },
+        _ => {
+            outcome.status = "exited".into();
+            outcome.exit_code = Some(stop.exit_code.unwrap_or(0));
+        }
+    }
+}
+
 impl Drop for QemuGuard {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
@@ -297,6 +353,87 @@ fn backtrace_frames(stack: &str, frames: &[Frame]) -> Vec<NewFrame> {
             note: None,
         })
         .collect()
+}
+
+/// A finding for a program that is still running when it should not be, with the stack it
+/// was interrupted in when one can be read. `what` begins the message.
+fn hang_finding(gdb: &mut Gdb, remote: bool, rule: &str, what: &str) -> NewFinding {
+    let frames = if remote {
+        Vec::new()
+    } else {
+        gdb.interrupt();
+        match gdb.wait_stop(Duration::from_secs(5)) {
+            Ok(Some(_)) => gdb.backtrace(48),
+            _ => Vec::new(),
+        }
+    };
+    let top = user_frames(&frames).next().or(frames.first()).cloned().unwrap_or_default();
+    let mut finding_frames = backtrace_frames("hang", &frames);
+    finding_frames.extend(capture_locals(gdb, &frames, 3));
+    NewFinding {
+        facet: "hang".into(),
+        rule: rule.into(),
+        severity: "error".into(),
+        message: if frames.is_empty() {
+            format!(
+                "{what}; the program could not be interrupted to read its stack{}",
+                if remote { " (the emulator's gdbstub does not support interrupts)" } else { "" }
+            )
+        } else {
+            format!("{what}; interrupted in {}", top.func.clone().unwrap_or_else(|| "?".into()))
+        },
+        file: top.file.clone(),
+        line: top.line,
+        function: top.func.clone(),
+        frames: finding_frames,
+        ..Default::default()
+    }
+}
+
+/// Send a signal to the program GDB is running: the process itself, or the emulator,
+/// which hands the signal on to the program inside it.
+fn signal_program(gdb: &Gdb, signal: i32) {
+    if let Some(pid) = gdb.stub_pid.or(gdb.inferior_pid) {
+        unsafe {
+            libc::kill(pid, signal);
+        }
+    }
+}
+
+/// The command that resumes the program after a stop. GDB keeps some signals from the
+/// program (SIGINT, for one), so the signal abyss sent to end a served run is handed over
+/// by name.
+fn resume_command(driver: Option<&Driver>, stop: &Stop) -> String {
+    if let (Some(driver), "signal-received", Some(signal)) = (driver, stop.reason.as_str(), stop.signal.as_deref()) {
+        if driver.stop_requested() && driver.stop_signal().1 == signal {
+            return format!("-interpreter-exec console \"signal {signal}\"");
+        }
+    }
+    "-exec-continue".to_string()
+}
+
+/// Record how a served run went and name its outcome: a program that ended because it was
+/// asked to is `stopped`, whether it exited or the signal itself ended it.
+pub fn apply_served(outcome: &mut RunOutcome, served: Served) {
+    let by_stop_signal = outcome.status == "signaled" && outcome.signal.as_deref() == Some(served.stop_signal.as_str());
+    if served.stop_ms.is_some() {
+        if outcome.status == "exited" || by_stop_signal {
+            outcome.status = "stopped".into();
+        }
+    } else if outcome.status == "exited" && served.client.is_none() {
+        // With a client this needs no remark: the client may be what told it to end.
+        let after = outcome.duration_ms as f64 / 1000.0;
+        outcome.notes.push(if served.ready_ms.is_none() && outcome.exit_code == Some(0) {
+            format!(
+                "the program ended by itself after {after:.1}s, before it was ready. If it puts itself in the \
+                 background, start it with its foreground option: abyss follows only the process it starts"
+            )
+        } else {
+            format!("the program ended by itself after {after:.1}s, before abyss asked it to stop")
+        });
+    }
+    outcome.notes.extend(served.notes.iter().cloned());
+    outcome.served = Some(served);
 }
 
 /// A program loaded into GDB and ready to run.
@@ -398,7 +535,7 @@ pub struct SampledRun {
 }
 
 pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
-    let Started { mut gdb, qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote } = start(req)?;
     let mut out = SampledRun::default();
     out.outcome.status = "error".into();
     let started = Instant::now();
@@ -411,16 +548,36 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
     gdb.cmd_timeout(launch, Duration::from_secs(60)).map_err(|e| anyhow!("could not start the program: {e}"))?;
     let deadline = started + req.timeout;
     let mut modules_seen = false;
+    let mut driver = req.serve.as_ref().map(|s| Driver::new(s, &req.cwd, &req.scratch));
 
     loop {
         let now = Instant::now();
-        if now >= deadline {
-            out.outcome.status = "timeout".into();
-            out.outcome.notes.push(format!("stopped sampling after {:.0}s (--timeout)", req.timeout.as_secs_f64()));
-            break;
-        }
-        let stop = match gdb.wait_stop(interval.min(deadline - now)) {
+        let wait = match driver.as_mut() {
+            Some(d) => {
+                match d.step(gdb.stub_pid.or(gdb.inferior_pid)) {
+                    Step::Wait => {}
+                    Step::Stop => signal_program(&gdb, d.stop_signal().0),
+                    Step::GiveUp => {
+                        out.outcome.status = "timeout".into();
+                        out.outcome.notes.push(format!("the program was still running {:.0}s after {} and was ended", req.serve.as_ref().map(|s| s.grace.as_secs_f64()).unwrap_or(0.0), d.stop_signal().1));
+                        break;
+                    }
+                }
+                interval
+            }
+            None if now >= deadline => {
+                out.outcome.status = "timeout".into();
+                out.outcome.notes.push(format!("stopped sampling after {:.0}s (--timeout)", req.timeout.as_secs_f64()));
+                break;
+            }
+            None => interval.min(deadline - now),
+        };
+        // No samples while the program shuts down: the interrupt that takes a sample
+        // could not be told from a stop signal of the same kind.
+        let draining = driver.as_ref().is_some_and(|d| d.stop_requested());
+        let stop = match gdb.wait_stop(wait) {
             Ok(Some(stop)) => stop,
+            Ok(None) if draining => continue,
             Ok(None) => {
                 gdb.interrupt();
                 match gdb.wait_stop(Duration::from_secs(5)) {
@@ -437,19 +594,14 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
             }
         };
         if stop.exited() {
-            if stop.reason == "exited-signalled" {
-                out.outcome.status = "signaled".into();
-                out.outcome.signal = stop.signal.clone();
-            } else {
-                out.outcome.status = "exited".into();
-                out.outcome.exit_code = Some(stop.exit_code.unwrap_or(0));
-            }
+            record_exit(&stop, &mut qemu, &mut out.outcome);
             break;
         }
         if !modules_seen {
             modules_seen = collect_modules(&mut gdb, &mut out.outcome);
         }
-        let ours = stop.reason == "signal-received" && stop.signal.as_deref() == Some("SIGINT");
+        let resume = resume_command(driver.as_ref(), &stop);
+        let ours = resume == "-exec-continue" && stop.reason == "signal-received" && stop.signal.as_deref() == Some("SIGINT");
         let at_main = stop.reason == "breakpoint-hit" && stop.breakpoint == main_bp;
         if at_main {
             let value = gdb.eval("(unsigned long)&main");
@@ -465,8 +617,8 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
             break;
         }
         // Our own SIGINT must not reach the program.
-        let resume = if ours { "-interpreter-exec console \"signal 0\"" } else { "-exec-continue" };
-        if let Err(e) = gdb.cmd_timeout(resume, Duration::from_secs(30)) {
+        let resume = if ours { "-interpreter-exec console \"signal 0\"".to_string() } else { resume };
+        if let Err(e) = gdb.cmd_timeout(&resume, Duration::from_secs(30)) {
             out.outcome.notes.push(format!("could not continue: {e}"));
             break;
         }
@@ -474,13 +626,16 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
     out.outcome.duration_ms = started.elapsed().as_millis() as u64;
     gdb.shutdown();
     drop(qemu);
+    if let Some(driver) = driver {
+        apply_served(&mut out.outcome, driver.finish());
+    }
     out.outcome.stdout_tail = tail(&stdout_path, 4000);
     out.outcome.stderr_tail = tail(&stderr_path, 4000);
     Ok(out)
 }
 
 pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
-    let Started { mut gdb, qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote } = start(req)?;
     let mut outcome = RunOutcome { status: "error".into(), ..Default::default() };
     let started = Instant::now();
 
@@ -526,47 +681,37 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
     let mut ubsan_locals: Vec<Vec<NewFrame>> = Vec::new();
     let mut crash: Option<(Stop, Vec<Frame>, Vec<NewFrame>, Option<String>)> = None;
     let mut modules_seen = false;
+    let mut driver = req.serve.as_ref().map(|s| Driver::new(s, &req.cwd, &req.scratch));
 
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let stop = match gdb.wait_stop(remaining) {
-            Ok(Some(stop)) => stop,
-            Ok(None) => {
-                let frames = if remote {
-                    Vec::new()
-                } else {
-                    gdb.interrupt();
-                    match gdb.wait_stop(Duration::from_secs(5)) {
-                        Ok(Some(_)) => gdb.backtrace(48),
-                        _ => Vec::new(),
+        // A served program has no deadline of its own; its schedule says when it is asked
+        // to stop, and how long it may take over that.
+        let wait = match driver.as_mut() {
+            Some(d) => {
+                match d.step(gdb.stub_pid.or(gdb.inferior_pid)) {
+                    Step::Wait => {}
+                    Step::Stop => signal_program(&gdb, d.stop_signal().0),
+                    Step::GiveUp => {
+                        let what = format!(
+                            "still running {:.1}s after {} asked it to stop",
+                            req.serve.as_ref().map(|s| s.grace.as_secs_f64()).unwrap_or(0.0),
+                            d.stop_signal().1
+                        );
+                        outcome.findings.push(hang_finding(&mut gdb, remote, "stop-timeout", &what));
+                        outcome.status = "timeout".into();
+                        break;
                     }
-                };
-                let top = user_frames(&frames).next().or(frames.first()).cloned().unwrap_or_default();
-                let mut finding_frames = backtrace_frames("hang", &frames);
-                finding_frames.extend(capture_locals(&mut gdb, &frames, 3));
-                outcome.findings.push(NewFinding {
-                    facet: "hang".into(),
-                    rule: "timeout".into(),
-                    severity: "error".into(),
-                    message: if frames.is_empty() {
-                        format!(
-                            "still running after {:.1}s; the program could not be interrupted to read its stack{}",
-                            req.timeout.as_secs_f64(),
-                            if remote { " (the emulator's gdbstub does not support interrupts)" } else { "" }
-                        )
-                    } else {
-                        format!(
-                            "still running after {:.1}s; interrupted in {}",
-                            req.timeout.as_secs_f64(),
-                            top.func.clone().unwrap_or_else(|| "?".into())
-                        )
-                    },
-                    file: top.file.clone(),
-                    line: top.line,
-                    function: top.func.clone(),
-                    frames: finding_frames,
-                    ..Default::default()
-                });
+                }
+                Duration::from_millis(100)
+            }
+            None => deadline.saturating_duration_since(Instant::now()),
+        };
+        let stop = match gdb.wait_stop(wait) {
+            Ok(Some(stop)) => stop,
+            Ok(None) if driver.is_some() => continue,
+            Ok(None) => {
+                let what = format!("still running after {:.1}s", req.timeout.as_secs_f64());
+                outcome.findings.push(hang_finding(&mut gdb, remote, "timeout", &what));
                 outcome.status = "timeout".into();
                 break;
             }
@@ -577,16 +722,7 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
         };
 
         if stop.exited() {
-            match stop.reason.as_str() {
-                "exited-signalled" => {
-                    outcome.status = "signaled".into();
-                    outcome.signal = stop.signal.clone();
-                }
-                _ => {
-                    outcome.status = "exited".into();
-                    outcome.exit_code = Some(stop.exit_code.unwrap_or(0));
-                }
-            }
+            record_exit(&stop, &mut qemu, &mut outcome);
             break;
         }
 
@@ -650,7 +786,7 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
             }
             _ => {}
         }
-        if let Err(e) = gdb.cmd_timeout("-exec-continue", Duration::from_secs(30)) {
+        if let Err(e) = gdb.cmd_timeout(&resume_command(driver.as_ref(), &stop), Duration::from_secs(30)) {
             outcome.notes.push(format!("could not continue: {e}"));
             break;
         }
@@ -658,6 +794,9 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
     outcome.duration_ms = started.elapsed().as_millis() as u64;
     gdb.shutdown();
     drop(qemu);
+    if let Some(driver) = driver {
+        apply_served(&mut outcome, driver.finish());
+    }
 
     outcome.stdout_tail = tail(&stdout_path, 4000);
     // The emulator announces on stderr that the debugger ended it; that is not output of

@@ -6,6 +6,7 @@ pub mod qemu;
 
 use abyss_db::rusqlite::params;
 use abyss_db::{int, Db};
+use abyss_gdb::{Serve, Served};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -134,11 +135,17 @@ pub struct RecordOptions {
     pub env: Vec<(String, String)>,
     /// Directory for perf.data and the program's captured output.
     pub scratch: PathBuf,
+    /// The program does not end by itself: serve, then ask it to stop.
+    pub serve: Option<Serve>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Recorded {
     pub exit_code: Option<i32>,
+    /// The signal that ended the program, when one did.
+    pub signal: Option<String>,
+    /// How serving went, for a long-running program.
+    pub served: Option<Served>,
     pub duration_ms: u64,
     pub event: String,
     pub data: PathBuf,
@@ -152,23 +159,68 @@ pub(crate) fn tail(path: &Path, max: usize) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
+/// The sampling events to try, in order of preference.
+fn candidate_events(event: &Option<String>) -> Vec<String> {
+    match event {
+        Some(e) => vec![e.clone()],
+        None => vec!["cycles:u".into(), "cpu-clock:u".into()],
+    }
+}
+
+fn no_event(last_error: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "perf could not open a sampling event ({last_error}). User-space sampling needs \
+         kernel.perf_event_paranoid <= 2."
+    )
+}
+
+/// The first of the candidate events this machine can sample with, found by profiling a
+/// program that does nothing. A long-running program is started once, so the event has
+/// to be known before it starts.
+fn pick_event(perf: &str, freq: u32, event: &Option<String>, scratch: &Path) -> Result<String> {
+    let probe = scratch.join("probe.data");
+    let mut last_error = String::new();
+    for candidate in candidate_events(event) {
+        let out = Command::new(perf)
+            .args(["record", "-q", "-e", &candidate, "-F", &freq.to_string(), "-g", "--user-callchains", "-o"])
+            .arg(&probe)
+            .args(["--", "true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .with_context(|| format!("starting `{perf}`"))?;
+        let stderr_text = String::from_utf8_lossy(&out.stderr).into_owned();
+        let usable = out.status.success() && !stderr_text.contains("Failure to open");
+        let _ = std::fs::remove_file(&probe);
+        if usable {
+            return Ok(candidate);
+        }
+        last_error = stderr_text.lines().take(3).collect::<Vec<_>>().join(" ");
+    }
+    Err(no_event(&last_error))
+}
+
+/// Exit code and ending signal of a finished process.
+pub(crate) fn ending(status: Option<std::process::ExitStatus>) -> (Option<i32>, Option<String>) {
+    use std::os::unix::process::ExitStatusExt;
+    match status {
+        Some(status) => (status.code(), status.signal().map(abyss_gdb::serve::signal_name)),
+        None => (None, None),
+    }
+}
+
 /// Run the program under `perf record`, user space only, with frame-pointer call chains.
 pub fn record(opts: &RecordOptions) -> Result<Recorded> {
     std::fs::create_dir_all(&opts.scratch)?;
     let data = opts.scratch.join("perf.data");
-    let events: Vec<String> = match &opts.event {
-        Some(e) => vec![e.clone()],
-        None => vec!["cycles:u".into(), "cpu-clock:u".into()],
-    };
-    let mut last_error = String::new();
-    for event in events {
-        let stdout_path = opts.scratch.join("stdout");
-        let perf_err = opts.scratch.join("perf.stderr");
-        let started = std::time::Instant::now();
-        // perf's own diagnostics and the program's stderr share a stream; the program's
-        // stdout is kept apart.
-        let status = Command::new(&opts.perf)
-            .args(["record", "-q", "-e", &event, "-F", &opts.freq.to_string(), "-g", "--user-callchains", "-o"])
+    let stdout_path = opts.scratch.join("stdout");
+    let perf_err = opts.scratch.join("perf.stderr");
+    // perf's own diagnostics and the program's stderr share a stream; the program's
+    // stdout is kept apart.
+    let command = |event: &str| -> Result<Command> {
+        let mut cmd = Command::new(&opts.perf);
+        cmd.args(["record", "-q", "-e", event, "-F", &opts.freq.to_string(), "-g", "--user-callchains", "-o"])
             .arg(&data)
             .arg("--")
             .arg(&opts.program)
@@ -177,16 +229,22 @@ pub fn record(opts: &RecordOptions) -> Result<Recorded> {
             .envs(opts.env.iter().cloned())
             .stdin(Stdio::null())
             .stdout(std::fs::File::create(&stdout_path)?)
-            .stderr(std::fs::File::create(&perf_err)?)
-            .status()
-            .with_context(|| format!("starting `{}`", opts.perf))?;
-        let stderr_text = std::fs::read_to_string(&perf_err).unwrap_or_default();
-        if stderr_text.contains("Failure to open") || (!data.is_file() && !status.success()) {
-            last_error = stderr_text.lines().take(3).collect::<Vec<_>>().join(" ");
-            continue;
-        }
+            .stderr(std::fs::File::create(&perf_err)?);
+        Ok(cmd)
+    };
+
+    if let Some(serve) = &opts.serve {
+        let event = pick_event(&opts.perf, opts.freq, &opts.event, &opts.scratch)?;
+        let started = std::time::Instant::now();
+        let mut child = command(&event)?.spawn().with_context(|| format!("starting `{}`", opts.perf))?;
+        // perf is the wrapper; the program is the process perf started.
+        let program = |perf: &std::process::Child| abyss_gdb::serve::children_of(perf.id() as i32).first().copied();
+        let (status, served) = abyss_gdb::serve::supervise(&mut child, serve, &opts.cwd, &opts.scratch, &program, None);
+        let (exit_code, signal) = ending(status);
         return Ok(Recorded {
-            exit_code: status.code(),
+            exit_code,
+            signal,
+            served: Some(served),
             duration_ms: started.elapsed().as_millis() as u64,
             event,
             data,
@@ -194,10 +252,94 @@ pub fn record(opts: &RecordOptions) -> Result<Recorded> {
             stderr_tail: tail(&perf_err, 4000),
         });
     }
-    bail!(
-        "perf could not open a sampling event ({last_error}). User-space sampling needs \
-         kernel.perf_event_paranoid <= 2."
-    )
+
+    let mut last_error = String::new();
+    for event in candidate_events(&opts.event) {
+        let started = std::time::Instant::now();
+        let status = command(&event)?.status().with_context(|| format!("starting `{}`", opts.perf))?;
+        let stderr_text = std::fs::read_to_string(&perf_err).unwrap_or_default();
+        if stderr_text.contains("Failure to open") || (!data.is_file() && !status.success()) {
+            last_error = stderr_text.lines().take(3).collect::<Vec<_>>().join(" ");
+            continue;
+        }
+        let (exit_code, signal) = ending(Some(status));
+        return Ok(Recorded {
+            exit_code,
+            signal,
+            served: None,
+            duration_ms: started.elapsed().as_millis() as u64,
+            event,
+            data,
+            stdout_tail: tail(&stdout_path, 4000),
+            stderr_tail: tail(&perf_err, 4000),
+        });
+    }
+    Err(no_event(&last_error))
+}
+
+/// Sampling a process that is already running.
+#[derive(Debug, Clone)]
+pub struct AttachOptions {
+    pub perf: String,
+    pub freq: u32,
+    pub event: Option<String>,
+    pub pid: i32,
+    /// Where the client command runs.
+    pub cwd: PathBuf,
+    pub scratch: PathBuf,
+    /// For how long, and the client command to run meanwhile. The stop signal in here is
+    /// not used: the process is not abyss's to stop.
+    pub serve: Serve,
+}
+
+/// Attach `perf record` to a running process for a while. The process itself is left
+/// alone: when the time is up or the client command is done, it is perf that is stopped.
+pub fn record_attached(opts: &AttachOptions) -> Result<Recorded> {
+    std::fs::create_dir_all(&opts.scratch)?;
+    let data = opts.scratch.join("perf.data");
+    let perf_err = opts.scratch.join("perf.stderr");
+    let event = pick_event(&opts.perf, opts.freq, &opts.event, &opts.scratch)?;
+    let started = std::time::Instant::now();
+    let mut child = Command::new(&opts.perf)
+        .args(["record", "-q", "-e", &event, "-F", &opts.freq.to_string(), "-g", "--user-callchains", "-p", &opts.pid.to_string(), "-o"])
+        .arg(&data)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&perf_err)?)
+        .spawn()
+        .with_context(|| format!("starting `{}`", opts.perf))?;
+    // perf ends cleanly on SIGINT, writing what it has.
+    let mut serve = opts.serve.clone();
+    serve.stop_signal = libc_sigint();
+    serve.stop_signal_name = "SIGINT".into();
+    let perf_itself = |perf: &std::process::Child| Some(perf.id() as i32);
+    let (_, mut served) = abyss_gdb::serve::supervise(&mut child, &serve, &opts.cwd, &opts.scratch, &perf_itself, Some(opts.pid));
+    let stderr_text = std::fs::read_to_string(&perf_err).unwrap_or_default();
+    if !data.is_file() || std::fs::metadata(&data).map(|m| m.len() == 0).unwrap_or(true) {
+        bail!(
+            "perf could not sample process {}: {}",
+            opts.pid,
+            stderr_text.lines().take(3).collect::<Vec<_>>().join(" ").trim()
+        );
+    }
+    if served.stop_ms.is_none() {
+        served.notes.push(format!("process {} ended while it was being sampled", opts.pid));
+    }
+    Ok(Recorded {
+        exit_code: None,
+        signal: None,
+        served: Some(served),
+        duration_ms: started.elapsed().as_millis() as u64,
+        event,
+        data,
+        stdout_tail: String::new(),
+        stderr_tail: tail(&perf_err, 4000),
+    })
+}
+
+/// SIGINT without a dependency on libc in this crate.
+fn libc_sigint() -> i32 {
+    abyss_gdb::serve::signal_by_name("INT").map(|(number, _)| number).unwrap_or(2)
 }
 
 /// `perf script` text for a perf.data file.
@@ -318,6 +460,7 @@ pub fn store(db: &Db, run_id: i64, exe: (&str, i64), samples: &[(i64, Vec<FrameL
         }
     }
 
+    let mut seen_stacks: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let tx = db.conn.unchecked_transaction()?;
     {
         let mut find_stack = tx.prepare("SELECT id FROM stack WHERE hash = ?1")?;
@@ -365,10 +508,12 @@ pub fn store(db: &Db, run_id: i64, exe: (&str, i64), samples: &[(i64, Vec<FrameL
                         };
                         insert_frame.execute(params![id, idx as i64, binary, *addr as i64, found.map(|(fid, _)| fid), name])?;
                     }
-                    stats.stacks += 1;
                     id
                 }
             };
+            // Stacks are shared between runs: count the ones this run has, not the ones
+            // it was the first to see.
+            seen_stacks.insert(stack_id);
             let leaf_known = resolved.first().and_then(|(b, a)| b.and_then(|b| tables.get(&b)).and_then(|t| t.find(*a))).is_some();
             if !leaf_known {
                 stats.unresolved_leaves += 1;
@@ -377,6 +522,7 @@ pub fn store(db: &Db, run_id: i64, exe: (&str, i64), samples: &[(i64, Vec<FrameL
             stats.samples += 1;
         }
     }
+    stats.stacks = seen_stacks.len();
     tx.commit()?;
     Ok(stats)
 }

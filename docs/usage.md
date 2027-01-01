@@ -111,7 +111,8 @@ Details that matter for real workloads:
   `-C <project>`.
 - **Time limit.** A run that takes longer than `--timeout` seconds (default 60) is
   stopped and recorded as a hang. Raise it for long workloads: `--timeout 3600`.
-  Sanitizer builds are several times slower than plain ones.
+  Sanitizer builds are several times slower than plain ones. A program that is meant to
+  keep running is a different case: see the next section.
 - **Input and environment.** `--stdin <file>` feeds standard input; `--env NAME=value`
   sets a variable for the program (repeatable).
 - **One program per run.** `abyss run` starts one program under GDB. A workload that is
@@ -122,6 +123,67 @@ Details that matter for real workloads:
 Every run is kept. `abyss runs` lists them, `abyss runs show <id>` shows one (output,
 findings, probes, loaded libraries), and `abyss findings` merges what all variants and
 runs found: the same defect reported by several of them is one row.
+
+## Long-running programs (daemons, servers)
+
+A program that does not end by itself is started, used for a while, and then asked to
+stop. Saying how long "a while" is turns a run into that kind of run:
+
+```sh
+abyss run -V asan --for 30 -- mydaemon --foreground        # serve for 30 seconds
+abyss run -V asan --ready-port 8080 --while './load-test.sh' -- myserver -p 8080
+                                                            # serve while the command runs
+abyss prof record --ready-port 8080 --while './load-test.sh' -- myserver -p 8080
+```
+
+What abyss does, in order:
+
+1. It starts the program, under GDB or the profiler as for any other run.
+2. It waits until the program is ready: until something accepts a connection on
+   `--ready-port` of 127.0.0.1, or otherwise for one second (`--ready-after`).
+3. With `--while`, it runs the command through `sh -c` in the current directory. The
+   command finds the program's process id in `ABYSS_PID`.
+4. When the command ends, or after `--for` seconds, it sends the program SIGTERM
+   (`--stop-signal` names another) and gives it 10 seconds to end (`--stop-grace`).
+
+How the run is recorded:
+
+| What happened | Status | Also recorded |
+|---|---|---|
+| The program ended after the stop signal | `stopped` | its exit status, or that the signal itself ended it |
+| A sanitizer or a crash ended it while it served | `sanitizer`, `signaled` | the finding; the command is stopped |
+| It was still there after the grace period | `timeout` | a `hang` finding (`stop-timeout`) with its stack |
+| It ended by itself | `exited` | its exit status |
+
+Sanitizer reports that do not end the program (UBSan, TSan) are collected when it
+stops, as in any run, and probes work while it serves.
+
+- **Foreground.** abyss follows the one process it starts. A daemon that puts itself in
+  the background has to be started with its foreground option (`-F`, `--foreground`,
+  `--nodaemon`, whatever it calls it); otherwise abyss sees that process exit at once,
+  and says so.
+- **Limits.** With `--while`, `--for` is the most the command may take; without `--for`,
+  `--timeout` is. A command that is cut short is reported as such.
+- **The command's output** is kept next to the program's (`client.stdout` and
+  `client.stderr` in the run's directory) and its last lines are printed.
+- **The readiness check** opens one connection to the port and closes it. The port has
+  to be closed before the program starts; abyss refuses to go on if something already
+  listens there.
+
+A process that is already running can be profiled where it is, and is left running:
+
+```sh
+abyss prof record --pid 4242 --for 30                # default: 10 seconds
+abyss prof record --pid 4242 --while './load-test.sh'
+```
+
+The program file of the process is looked up in the report and indexed first if it is
+not there, so this works for a binary from `abyss build` and for any other binary with
+symbols. It needs `perf`, and a process that belongs to you.
+
+For interactive work, a debug session suits a daemon as it is: `abyss dbg start --
+mydaemon --foreground`, `abyss dbg break handle_request`, `abyss dbg continue`, use the
+daemon from another shell, then `abyss dbg wait` shows where it stopped.
 
 ## Probes instead of stepping
 

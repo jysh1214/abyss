@@ -42,9 +42,36 @@ variables at that moment; see `abyss finding <id>`.
   abyss run -V asan -- demo overflow
   abyss run --probe 'vec_push: v->len, v->cap if v->len == v->cap' -- demo dot 100
 
+A program that does not end by itself (a daemon, a server) is served and then asked to
+stop, instead of being recorded as a hang. Start it with its foreground option:
+
+  abyss run -V asan --for 30 -- mydaemon --foreground
+  abyss run -V asan --ready-port 8080 --while './load-test.sh' -- myserver -p 8080
+
+The --while command runs in the current directory with ABYSS_PID set to the program's
+process id; its output is kept next to the program's.
+
 - Leak detection is off in these runs: LeakSanitizer cannot work under a debugger.
+- Only the process abyss starts is followed, not processes it forks.
 - A variant built for another architecture runs in the configured emulator. A program that
   hangs there is recorded without a stack, because the emulator cannot be interrupted.";
+
+const PROF_RECORD_HELP: &str = "  abyss prof record -- demo dot 2000000
+  abyss prof record -V plain@riscv64 -- demo dot 2000000
+
+A program that does not end by itself is profiled while it serves, then asked to stop:
+
+  abyss prof record --ready-port 8080 --while './load-test.sh' -- myserver -p 8080
+  abyss prof record --for 30 -- mydaemon --foreground
+
+A process that is already running is sampled where it is and left running. Its program
+file is looked up in the report, and indexed first if it is not there yet:
+
+  abyss prof record --pid 4242 --for 30
+  abyss prof record --pid 4242 --while './load-test.sh'
+
+The --while command runs in the current directory with ABYSS_PID set to the process id
+of the program.";
 
 const AFTER: &str = "Typical session:
   abyss init --clang /path/to/llvm/bin/clang
@@ -226,7 +253,8 @@ enum Cmd {
         /// Record values at a location: 'file.c:42: expr, expr [if condition]' (repeatable)
         #[arg(long = "probe", value_name = "SPEC")]
         probes: Vec<String>,
-        /// Seconds before the run is interrupted and recorded as a hang
+        /// Seconds before the run is interrupted and recorded as a hang; with --while and
+        /// no --for, the most the command may take
         #[arg(long, default_value_t = 60.0)]
         timeout: f64,
         /// Hits recorded per probe before it is switched off
@@ -238,6 +266,8 @@ enum Cmd {
         /// File to feed to the program's standard input
         #[arg(long)]
         stdin: Option<PathBuf>,
+        #[command(flatten)]
+        serve: run::ServeOpts,
         /// Program (a path, or the name of a binary of the variant) and its arguments
         #[arg(last = true, required = true)]
         command: Vec<String>,
@@ -329,6 +359,7 @@ enum FnCmd {
 #[derive(Subcommand)]
 enum ProfCmd {
     /// Profile a program: perf for native programs, a qemu plugin for emulated ones
+    #[command(after_help = PROF_RECORD_HELP)]
     Record {
         /// auto, perf, gdb (native, slow, needs no perf) or qemu (riscv64 under the emulator;
         /// counts guest instructions)
@@ -346,12 +377,21 @@ enum ProfCmd {
         /// GDB sampler: milliseconds between samples
         #[arg(long, default_value_t = 20)]
         interval: u64,
-        /// GDB sampler: stop after this many seconds
+        /// GDB sampler: stop after this many seconds; with --while and no --for, the most
+        /// the command may take
         #[arg(long, default_value_t = 120.0)]
         timeout: f64,
+        /// Environment variable for the program (repeatable)
         #[arg(long = "env", value_name = "NAME=VALUE")]
         env: Vec<String>,
-        #[arg(last = true, required = true)]
+        /// Sample a process that is already running instead of starting a program; it is
+        /// left running. With --for (default 10 seconds) or --while
+        #[arg(long, value_name = "PID", conflicts_with = "command")]
+        pid: Option<i32>,
+        #[command(flatten)]
+        serve: run::ServeOpts,
+        /// Program (a path, or the name of a binary of the variant) and its arguments
+        #[arg(last = true, required_unless_present = "pid")]
         command: Vec<String>,
     },
     /// Import `perf script` text recorded on another machine (e.g. RISC-V hardware)
@@ -517,8 +557,8 @@ fn dispatch(cli: Cli) -> Result<i32> {
         Cmd::Record { name } => show::record(&project, &sel, &out, &name)?,
         Cmd::Globals { grep } => show::globals(&project, &sel, &out, grep.as_deref())?,
         Cmd::Calls { function, callers, source } => show::calls(&project, &sel, &out, &function, callers, &source)?,
-        Cmd::Run { probes, timeout, max_hits, env, stdin, command } => {
-            let args = run::RunArgs { revision: cli.rev.clone(), variant: cli.variant.clone(), probes, timeout, max_hits, env, stdin, command };
+        Cmd::Run { probes, timeout, max_hits, env, stdin, serve, command } => {
+            let args = run::RunArgs { revision: cli.rev.clone(), variant: cli.variant.clone(), probes, timeout, max_hits, env, stdin, serve, command };
             run::cmd_run(&project, &out, &args)?
         }
         Cmd::Dbg { session, words } => {
@@ -529,7 +569,7 @@ fn dispatch(cli: Cli) -> Result<i32> {
         Cmd::Prof { cmd } => {
             let (rev, var) = (cli.rev.as_deref(), cli.variant.as_deref());
             match cmd {
-                ProfCmd::Record { sampler, period, freq, event, interval, timeout, env, command } => prof::record(
+                ProfCmd::Record { sampler, period, freq, event, interval, timeout, env, pid, serve, command } => prof::record(
                     &project,
                     &out,
                     &prof::RecordArgs {
@@ -542,6 +582,8 @@ fn dispatch(cli: Cli) -> Result<i32> {
                         timeout,
                         env,
                         event,
+                        pid,
+                        serve,
                         command,
                     },
                 )?,

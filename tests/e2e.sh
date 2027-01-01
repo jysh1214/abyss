@@ -6,7 +6,8 @@
 #   ABYSS_RISCV_TOOLCHAIN=/path/to/riscv-prefix   adds the riscv64 checks
 #   ABYSS=/path/to/abyss                          binary under test (default: target/debug/abyss)
 #
-# Needs gdb. perf is optional (the profile checks are skipped without it).
+# Needs gdb. perf is optional (the profile checks are skipped without it). The checks of
+# long-running programs start a small TCP server on a port of 127.0.0.1.
 set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,7 +17,13 @@ riscv=${ABYSS_RISCV_TOOLCHAIN:-}
 [ -x "$abyss" ] || { echo "no abyss binary at $abyss (cargo build -p abyss-cli)"; exit 2; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e.XXXXXX")
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; rm -rf "$work"' EXIT
+# The long-running program is a project of its own, beside the demo and not inside it:
+# abyss uses the nearest project above the current directory.
+served=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-served.XXXXXX")
+daemon=""
+# On the way out, end whatever still runs from the served project: one check starts a
+# server that puts itself in the background, out of abyss's sight.
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$served"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -170,6 +177,87 @@ if [ -n "$riscv" ]; then
     fi
 else
     echo "skip: riscv64 (set ABYSS_RISCV_TOOLCHAIN)"
+fi
+
+# ---- long-running programs: served, then asked to stop
+cp "$here"/tests/daemon/srvd.c "$served"/
+cd "$served" || exit 2
+port=$((20000 + $$ % 20000))
+send=".abyss/variants/plain/build/srvd --send $port"
+build_daemon='mkdir -p {build} && $CC -O1 srvd.c -o {build}/srvd'
+if [ -n "$riscv" ]; then
+    run "daemon init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+else
+    run "daemon init" "$abyss" init --clang "$clang"
+fi
+ok
+run "daemon build" "$abyss" build --no-analyze -- sh -c "$build_daemon";              ok; has 'indexed .*srvd'
+run "daemon build asan" "$abyss" build -V asan --no-analyze -- sh -c "$build_daemon"; ok; has 'indexed .*srvd'
+
+run "serve for" "$abyss" run --for 1 -- srvd "$port"
+ok; has 'served 1\.[0-9]s, then stopped with SIGTERM \(exit status 0\)'; has 'stopping after 0 requests'
+run "serve while" "$abyss" run -V asan --ready-port "$port" --while "$send 'shift 40' 'work 5'" -- srvd "$port"
+ok; has 'then stopped with SIGTERM \(exit status 0\)'; has 'client .*exit status 0'
+has 'ubsan +invalid-shift-exponent +handle'; has 'shifted 256'; has 'stopping after 2 requests'
+run "serve json" "$abyss" --json run --for 1 -- srvd "$port"
+has '"status":"stopped"'; has '"stop_signal":"SIGTERM"'
+run "serve until it breaks" "$abyss" run -V asan --ready-port "$port" --while "$send 'name a-name-longer-than-eight-bytes'" -- srvd "$port"
+has 'stopped by a sanitizer report'; has 'heap-buffer-overflow +greet'
+run "serve, no handler" "$abyss" run --for 1 -- srvd "$port" --no-handler
+has 'stopped with SIGTERM \(ended by the signal\)'
+run "serve, other signal" "$abyss" run --for 1 --stop-signal INT -- srvd "$port"
+has 'stopped with SIGINT \(exit status 0\)'
+run "serve, stop ignored" "$abyss" run --for 1 --stop-grace 1 -- srvd "$port" --ignore-term
+has 'did not stop when asked to'; has 'hang +stop-timeout +main'
+run "serve, client ends it" "$abyss" run --ready-port "$port" --while "$send 'work 1' quit" -- srvd "$port"
+has 'exited with status 0'; has 'bye'
+run "serve, slow client" "$abyss" run --ready-port "$port" --for 1 --while "sleep 30" -- srvd "$port"
+has 'stopped after 1\.[0-9]s, before it finished'; has 'then stopped with SIGTERM'
+run "serve, forks away" "$abyss" run --for 1 -- srvd "$port" --background
+has 'exited with status 0'; has 'foreground option'
+# That one now holds the port, which must not pass for the next program being ready.
+run "serve, port taken" "$abyss" run --ready-port "$port" --for 1 -- srvd "$port"; has 'already accepts connections'
+# That one is still running, out of abyss's sight: end it through its own protocol.
+run "forked server ends" $send quit; ok; has 'bye'
+run "not served" "$abyss" run --timeout 1 -- srvd "$port";            has 'hang +timeout'; has 'hint: .*--for'
+run "serve options alone" "$abyss" run --ready-port "$port" -- srvd "$port"; has 'add --for'
+run "serve bad signal" "$abyss" run --for 1 --stop-signal KILL -- srvd "$port"; has 'unknown stop signal'
+run "serve runs" "$abyss" runs;                                        has ' stopped '
+run "serve run shown" "$abyss" runs show 1;                            has 'stopped'; has 'served 1\.[0-9]s until SIGTERM'
+
+run "prof serve gdb" "$abyss" prof record --sampler gdb --interval 10 --ready-port "$port" --while "$send 'work 400'" -- srvd "$port"
+has 'gdb sampler'; has 'burn'; has 'then stopped with SIGTERM'
+if command -v perf >/dev/null 2>&1 && ! "$abyss" prof record -- srvd 2>&1 | grep -q 'could not open a sampling event'; then
+    run "prof serve" "$abyss" prof record --ready-port "$port" --while "$send 'work 300'" -- srvd "$port"
+    ok; has '[0-9]+ samples'; has 'burn'; has 'then stopped with SIGTERM \(exit status 0\)'
+    .abyss/variants/plain/build/srvd "$port" >/dev/null 2>&1 &
+    daemon=$!
+    sleep 0.5
+    run "prof attach" "$abyss" prof record --pid "$daemon" --while "$send 'work 300'"
+    ok; has "perf attached to process $daemon"; has 'burn'; has 'client .*exit status 0'
+    run "prof attach for" "$abyss" prof record --pid "$daemon" --for 0.5; ok; has 'for 0\.[0-9]s'
+    # Sampling must leave the process as it found it.
+    run "prof attach leaves it running" kill -0 "$daemon"; ok
+    run "prof attach options" "$abyss" prof record --pid "$daemon" --stop-signal INT; has 'does not apply with --pid'
+    kill "$daemon" 2>/dev/null
+    wait "$daemon" 2>/dev/null
+    daemon=""
+    run "prof attach nobody" "$abyss" prof record --pid 999999999; has 'cannot look at process'
+else
+    echo "skip: perf profiles of a long-running program"
+fi
+
+if [ -n "$riscv" ]; then
+    run "daemon build riscv" "$abyss" build -V plain@riscv64 --no-analyze -- sh -c "$build_daemon"; ok
+    run "riscv serve" "$abyss" run -V plain@riscv64 --ready-port "$port" --while "$send 'work 5' 'shift 3'" -- srvd "$port"
+    has 'then stopped with SIGTERM \(exit status 0\)'; has 'shifted 8'; has 'stopping after 2 requests'
+    run "riscv serve, no handler" "$abyss" run -V plain@riscv64 --for 1 -- srvd "$port" --no-handler
+    has 'stopped with SIGTERM \(ended by the signal\)'
+    run "riscv prof serve" "$abyss" prof record -V plain@riscv64 --ready-port "$port" --while "$send 'work 100'" -- srvd "$port"
+    has 'qemu plugin'; has 'burn'; has 'then stopped with SIGTERM'
+    # Ended by the signal, the emulator runs no exit code: the profile must still resolve.
+    run "riscv prof serve, no handler" "$abyss" prof record -V plain@riscv64 --ready-port "$port" --while "$send 'work 100'" -- srvd "$port" --no-handler
+    has 'ended by the signal'; has 'burn'
 fi
 
 echo "$pass checks passed, $fail failed"

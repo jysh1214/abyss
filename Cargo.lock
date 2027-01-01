@@ -76,6 +76,7 @@ version = "0.1.0"
 dependencies = [
  "abyss-db",
  "abyss-elf",
+ "abyss-gdb",
  "abyss-index",
  "anyhow",
 ]

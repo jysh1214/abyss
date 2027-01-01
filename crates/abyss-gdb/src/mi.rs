@@ -306,6 +306,8 @@ pub struct Stop {
     /// `breakpoint-hit`, `signal-received`, `exited`, `exited-normally`,
     /// `exited-signalled`, `end-stepping-range`, `function-finished`, `watchpoint-trigger`.
     /// Empty when gdb gave none (e.g. after an interrupt on some targets).
+    /// `exited-unreported` is ours: the program is gone but gdb never said how, which
+    /// happens when an emulator dies with the program instead of reporting its end.
     pub reason: String,
     pub signal: Option<String>,
     pub exit_code: Option<i32>,
@@ -349,6 +351,9 @@ pub struct Gdb {
     pub stub_pid: Option<i32>,
     /// Console and log text of the most recent command.
     pub last_console: String,
+    /// When gdb announced that the program's process is gone, and the exit code it gave.
+    /// A stop record normally follows at once; see `wait_stop` for when none does.
+    group_exited: Option<(Instant, Option<i32>)>,
 }
 
 impl Gdb {
@@ -376,7 +381,7 @@ impl Gdb {
                 }
             }
         });
-        let mut gdb = Gdb { child, stdin, rx, next_token: 1, pending: VecDeque::new(), inferior_pid: None, stub_pid: None, last_console: String::new() };
+        let mut gdb = Gdb { child, stdin, rx, next_token: 1, pending: VecDeque::new(), inferior_pid: None, stub_pid: None, last_console: String::new(), group_exited: None };
         for setup in [
             "-gdb-set confirm off",
             "-gdb-set pagination off",
@@ -398,6 +403,12 @@ impl Gdb {
     fn note(&mut self, record: &Record) {
         if record.kind == Kind::Notify && record.class == "thread-group-started" {
             self.inferior_pid = record.data.str("pid").and_then(|p| p.parse().ok());
+            self.group_exited = None;
+        }
+        if record.kind == Kind::Notify && record.class == "thread-group-exited" {
+            // gdb prints the exit code in octal
+            let code = record.data.str("exit-code").and_then(|s| i32::from_str_radix(s, 8).ok());
+            self.group_exited = Some((Instant::now(), code));
         }
     }
 
@@ -463,16 +474,38 @@ impl Gdb {
 
     /// Wait for the program to stop. `Ok(None)` means it is still running at the deadline.
     pub fn wait_stop(&mut self, timeout: Duration) -> Result<Option<Stop>> {
+        // How long a stop record may lag behind the news that the process is gone.
+        const UNREPORTED_AFTER: Duration = Duration::from_millis(300);
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(pos) = self.pending.iter().position(|r| r.kind == Kind::Exec && r.class == "stopped") {
                 let record = self.pending.remove(pos).unwrap();
                 // Anything queued before the stop is stale now.
                 self.pending.retain(|r| !(r.kind == Kind::Exec));
+                self.group_exited = None;
                 return Ok(Some(Stop::from_record(&record)));
             }
-            match self.read(deadline)? {
+            // The process is gone and gdb has had time to say why: it will not.
+            let read_until = match self.group_exited {
+                Some((at, exit_code)) if at.elapsed() >= UNREPORTED_AFTER => {
+                    self.group_exited = None;
+                    self.pending.retain(|r| !(r.kind == Kind::Exec));
+                    return Ok(Some(Stop {
+                        reason: "exited-unreported".to_string(),
+                        signal: None,
+                        exit_code,
+                        breakpoint: None,
+                        thread: None,
+                        frame: None,
+                        raw: Value::Tuple(Vec::new()),
+                    }));
+                }
+                Some((at, _)) => deadline.min(at + UNREPORTED_AFTER),
+                None => deadline,
+            };
+            match self.read(read_until)? {
                 Some(record) => self.pending.push_back(record),
+                None if read_until < deadline => continue,
                 None => return Ok(None),
             }
             if self.pending.len() > 50_000 {

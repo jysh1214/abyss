@@ -49,7 +49,8 @@ abyss --help
 ## Documentation
 
 - [docs/usage.md](docs/usage.md): building a project, running workloads per variant,
-  probes, debug sessions, profiles, reading the report, the terminal UI
+  long-running programs (daemons, servers), probes, debug sessions, profiles, reading
+  the report, the terminal UI
 - [docs/limits.md](docs/limits.md): what abyss does not do, or does only approximately
 - [docs/internals.md](docs/internals.md): how it works, supporting another LLVM version,
   tests
@@ -68,6 +69,7 @@ crates/abyss-prof         perf and QEMU profile import
 crates/abyss-cli          the `abyss` command
 crates/abyss-tui          terminal UI
 examples/demo             test program with deliberate defects
-tests/e2e.sh              end-to-end checks over the demo, x86-64 and riscv64
+tests/daemon/srvd.c       small TCP server with deliberate defects (a stand-in daemon)
+tests/e2e.sh              end-to-end checks over the demo and the daemon, x86-64 and riscv64
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
 ```

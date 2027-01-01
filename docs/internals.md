@@ -67,12 +67,14 @@ crates/abyss-db           schema, queries shared by CLI and TUI, project layout
 crates/abyss-elf          ELF, symbols, PLT, DWARF -> functions, variables, types, lines
 crates/abyss-index        binaries and fragments -> report rows
 crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GC)
-crates/abyss-gdb          GDB/MI driver, recorded runs, sanitizer report parser, sessions
+crates/abyss-gdb          GDB/MI driver, recorded runs, serving of long-running programs,
+                          sanitizer report parser, sessions
 crates/abyss-prof         perf and QEMU profile import
 crates/abyss-cli          the `abyss` command
 crates/abyss-tui          terminal UI
 examples/demo             test program with deliberate defects
-tests/e2e.sh              end-to-end checks over the demo
+tests/daemon/srvd.c       small TCP server with deliberate defects (a stand-in daemon)
+tests/e2e.sh              end-to-end checks over the demo and the stand-in daemon
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
 tools/build-portable.sh   statically linked abyss binary, base instruction set on RISC-V
 ```
@@ -80,6 +82,31 @@ tools/build-portable.sh   statically linked abyss binary, base instruction set o
 Both plugin sources are embedded in the `abyss` binary and compiled on first use: the
 clang plugin with the host C++ compiler against the headers of the configured LLVM, the
 QEMU plugin against the emulator's `qemu-plugin.h`.
+
+## Long-running programs
+
+`abyss-gdb/src/serve.rs` holds the schedule of a served run (`--for`, `--while`): ready,
+client command, stop signal, grace period. `Driver::step` is asked regularly by whoever
+owns the program and answers wait, send the stop signal, or give up. The GDB run loops
+ask it between stops; `supervise` asks it for a plain child process (`perf record`, the
+emulator with its plugin).
+
+- **Delivering the stop signal under GDB.** The signal is sent to the process, GDB
+  reports it as a stop, and the program is resumed with `signal <NAME>`. A plain
+  `continue` would not do for every signal: GDB keeps SIGINT from the program.
+- **Under `perf record`** the program is perf's child, so the signal goes to that
+  process and perf ends with it. The sampling event is chosen beforehand by profiling
+  `true`, because a served program is started once.
+- **In the emulator** a signal that ends the program ends the emulator with it, and GDB
+  is told only that the process is gone. `Gdb::wait_stop` turns that into an
+  `exited-unreported` stop, and the emulator's own exit status says which signal it was.
+  No exit callback of the QEMU plugin runs then either, which is why the plugin writes
+  mappings as samples need them and flushes regularly instead of writing at exit.
+- **`prof record --pid`** starts `perf record -p` and stops perf, not the process, with
+  SIGINT when the time is up or the command is done.
+
+Run statuses these add: `stopped` (ended because abyss asked) and `attached` (a profile
+of a process abyss did not start).
 
 ## A binary to copy to other machines
 
@@ -169,7 +196,9 @@ tests/matrix.sh /path/to/llvm-22.1.6 /path/to/llvm-23.1.0     # every supported 
 
 `tests/e2e.sh` copies `examples/demo` to a scratch directory, builds it in several
 variants, runs it under GDB, profiles it, opens a debug session, and checks what abyss
-reports. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
+reports. It then does the same for a long-running program: `tests/daemon/srvd.c`, a TCP
+server on a port of 127.0.0.1, is served, stopped and profiled, also while already
+running. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.
 
 The decompiler has a larger corpus test that is off by default:

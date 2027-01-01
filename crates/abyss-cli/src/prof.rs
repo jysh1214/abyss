@@ -1,7 +1,7 @@
 //! `abyss prof`: record sampling profiles and query them.
 
 use crate::out::Out;
-use crate::run::{launcher_for, resolve_program, scratch_dir, store_run, symbolizer};
+use crate::run::{launcher_for, resolve_program, scratch_dir, served_note, store_run, symbolizer};
 use abyss_db::project::Project;
 use abyss_db::views;
 use abyss_db::{int, now, Db};
@@ -23,6 +23,9 @@ pub struct RecordArgs {
     pub timeout: f64,
     pub env: Vec<String>,
     pub event: Option<String>,
+    /// Sample this running process instead of starting one.
+    pub pid: Option<i32>,
+    pub serve: crate::run::ServeOpts,
     pub command: Vec<String>,
 }
 
@@ -33,9 +36,13 @@ fn parse_env(env: &[String]) -> Result<Vec<(String, String)>> {
 }
 
 pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
+    if let Some(pid) = args.pid {
+        return record_attached(project, out, args, pid);
+    }
     if args.command.is_empty() {
         bail!("nothing to profile; usage: abyss prof record [-V variant] -- <program> [args]");
     }
+    let serve = args.serve.to_serve(args.timeout)?;
     let db = project.open_db()?;
     let resolved = resolve_program(project, &db, args.revision.as_deref(), args.variant.as_deref(), &args.command[0])?;
     let emulated = crate::run::is_foreign(&resolved.scope);
@@ -67,7 +74,7 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
     // Samples name the file the kernel mapped, which is the link's target.
     let exe_path = resolved.real_path.to_string_lossy().to_string();
 
-    let (run_id, stats, how) = if sampler == "perf" {
+    let (run_id, stats, how, outcome) = if sampler == "perf" {
         let perf = crate::toolchain::which("perf").ok_or_else(|| anyhow!("perf is not installed; use --sampler gdb"))?;
         let recorded = abyss_prof::record(&abyss_prof::RecordOptions {
             perf: perf.to_string_lossy().to_string(),
@@ -78,22 +85,22 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
             cwd: cwd.clone(),
             env,
             scratch: scratch.clone(),
+            serve,
         })?;
         let text = abyss_prof::script(&perf.to_string_lossy(), &recorded.data)?;
         let parsed = abyss_prof::parse_script(&text);
         let located = abyss_prof::locate(&parsed);
-        let outcome = RunOutcome {
-            status: "exited".into(),
-            exit_code: recorded.exit_code,
-            duration_ms: recorded.duration_ms,
-            stdout_tail: recorded.stdout_tail.clone(),
-            stderr_tail: recorded.stderr_tail.clone(),
-            ..Default::default()
-        };
-        let note = Some(format!("perf {} at {} Hz; data in {}", recorded.event, args.freq, project.short(&scratch.to_string_lossy())));
+        let outcome = outcome_of(recorded.exit_code, recorded.signal.clone(), recorded.served.clone(), recorded.duration_ms, &recorded.stdout_tail, &recorded.stderr_tail);
+        let note = Some(format!(
+            "{}perf {} at {} Hz; data in {}",
+            served_note(outcome.served.as_ref()),
+            recorded.event,
+            args.freq,
+            project.short(&scratch.to_string_lossy())
+        ));
         let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "perf", &argv, &cwd, started, &outcome, note)?;
         let stats = abyss_prof::store(&db, run_id, (&exe_path, resolved.binary_id), &located)?;
-        (run_id, stats, format!("perf, {} at {} Hz", recorded.event, args.freq))
+        (run_id, stats, format!("perf, {} at {} Hz", recorded.event, args.freq), outcome)
     } else if sampler == "qemu" {
         if resolved.scope.target != "riscv64" {
             bail!("only riscv64 programs can be profiled in the emulator; `{}` is built for {}", resolved.scope.variant, resolved.scope.target);
@@ -109,26 +116,21 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
             cwd: cwd.clone(),
             env,
             scratch: scratch.clone(),
+            serve,
         })?;
         let text = std::fs::read_to_string(&recorded.samples_path)
             .map_err(|e| anyhow!("the emulator wrote no samples ({e}); stderr: {}", recorded.stderr_tail.trim()))?;
         let profile = abyss_prof::qemu::parse(&text);
         let located = abyss_prof::qemu::locate(&profile);
-        let outcome = RunOutcome {
-            status: "exited".into(),
-            exit_code: recorded.exit_code,
-            duration_ms: recorded.duration_ms,
-            stdout_tail: recorded.stdout_tail.clone(),
-            stderr_tail: recorded.stderr_tail.clone(),
-            ..Default::default()
-        };
+        let outcome = outcome_of(recorded.exit_code, recorded.signal.clone(), recorded.served.clone(), recorded.duration_ms, &recorded.stdout_tail, &recorded.stderr_tail);
         let note = Some(format!(
-            "qemu plugin, one sample per {} guest instructions: an instruction-count profile, not hardware time",
+            "{}qemu plugin, one sample per {} guest instructions: an instruction-count profile, not hardware time",
+            served_note(outcome.served.as_ref()),
             args.period
         ));
         let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "perf", &argv, &cwd, started, &outcome, note)?;
         let stats = abyss_prof::store(&db, run_id, (&exe_path, resolved.binary_id), &located)?;
-        (run_id, stats, format!("qemu plugin, every {} instructions", args.period))
+        (run_id, stats, format!("qemu plugin, every {} instructions", args.period), outcome)
     } else {
         let request = RunRequest {
             gdb: project.config().gdb.unwrap_or_else(|| "gdb".into()),
@@ -143,39 +145,163 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
             scratch: scratch.clone(),
             symbolizer: symbolizer(project),
             stdin: None,
+            serve,
         };
         let sampled = abyss_gdb::sample_run(&request, Duration::from_millis(args.interval_ms.max(5)))?;
-        for note in &sampled.outcome.notes {
-            eprintln!("abyss: {note}");
-        }
         let located = locate_gdb_samples(&db, resolved.binary_id, &exe_path, &sampled);
         let note = Some(format!(
-            "sampled through gdb every {} ms{}; low rate, and time under an emulator is not hardware time",
+            "{}sampled through gdb every {} ms{}; low rate, and time under an emulator is not hardware time",
+            served_note(sampled.outcome.served.as_ref()),
             args.interval_ms,
             if emulated { " (emulated target)" } else { "" }
         ));
         let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "gdb-sample", &argv, &cwd, started, &sampled.outcome, note)?;
         let stats = abyss_prof::store(&db, run_id, (&exe_path, resolved.binary_id), &located)?;
-        (run_id, stats, format!("gdb sampler, every {} ms", args.interval_ms))
+        (run_id, stats, format!("gdb sampler, every {} ms", args.interval_ms), sampled.outcome)
     };
+    summarize(&db, out, run_id, &resolved.scope.variant, &stats, &how, &outcome)
+}
 
+/// The outcome of a profiled run that was not under GDB.
+fn outcome_of(exit_code: Option<i32>, signal: Option<String>, served: Option<abyss_gdb::Served>, duration_ms: u64, stdout_tail: &str, stderr_tail: &str) -> RunOutcome {
+    let mut outcome = RunOutcome {
+        status: if signal.is_some() { "signaled".into() } else { "exited".into() },
+        exit_code,
+        signal,
+        duration_ms,
+        stdout_tail: stdout_tail.to_string(),
+        stderr_tail: stderr_tail.to_string(),
+        ..Default::default()
+    };
+    if let Some(served) = served {
+        abyss_gdb::run::apply_served(&mut outcome, served);
+    }
+    outcome
+}
+
+/// `abyss prof record --pid`: sample a process that is already running, and leave it
+/// running.
+fn record_attached(project: &Project, out: &Out, args: &RecordArgs, pid: i32) -> Result<()> {
+    if !matches!(args.sampler.as_str(), "auto" | "perf") {
+        bail!("a running process can only be sampled with perf (--sampler {} starts the program itself)", args.sampler);
+    }
+    if let Some(flag) = args.serve.adjustment() {
+        bail!("{flag} does not apply with --pid: the process is already running, and abyss does not stop it");
+    }
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .map_err(|e| anyhow!("cannot look at process {pid}: {e} (is it running, and does it belong to you?)"))?;
+    let exe_text = exe.to_string_lossy().to_string();
+    if exe_text.ends_with(" (deleted)") {
+        bail!(
+            "the program file of process {pid} ({}) was replaced or removed after the process started, so its \
+             addresses can no longer be matched to a binary; restart the process and try again",
+            exe_text.trim_end_matches(" (deleted)")
+        );
+    }
+    if exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("qemu-")) {
+        bail!("process {pid} is an emulator ({exe_text}); perf would profile the emulator, not the program inside it");
+    }
+    let db = project.open_db()?;
+    let resolved = resolve_program(project, &db, args.revision.as_deref(), args.variant.as_deref(), &exe_text)?;
+    let perf = crate::toolchain::which("perf").ok_or_else(|| anyhow!("perf is not installed; sampling a running process needs it"))?;
+    // Ten seconds unless told otherwise; with --while alone, as long as the command takes.
+    let mut serve = match args.serve.to_serve(args.timeout)? {
+        Some(serve) => serve,
+        None => abyss_gdb::Serve::new(Some(Duration::from_secs(10)), None),
+    };
+    // perf is attached within a fraction of a second; the client starts after that.
+    serve.ready_after = Duration::from_millis(300);
+    let cwd = std::env::current_dir()?;
+    let scratch = scratch_dir(project, "prof");
+    let started = now();
+    let recorded = abyss_prof::record_attached(&abyss_prof::AttachOptions {
+        perf: perf.to_string_lossy().to_string(),
+        freq: args.freq,
+        event: args.event.clone(),
+        pid,
+        cwd: cwd.clone(),
+        scratch: scratch.clone(),
+        serve,
+    })?;
+    let text = abyss_prof::script(&perf.to_string_lossy(), &recorded.data)?;
+    let parsed = abyss_prof::parse_script(&text);
+    let located = abyss_prof::locate(&parsed);
+    let served = recorded.served.clone().unwrap_or_default();
+    let sampled_secs = served.served_ms().unwrap_or(recorded.duration_ms) as f64 / 1000.0;
+    let outcome = RunOutcome {
+        status: "attached".into(),
+        duration_ms: recorded.duration_ms,
+        notes: served.notes.clone(),
+        served: Some(served),
+        ..Default::default()
+    };
+    let argv: Vec<String> = std::fs::read(format!("/proc/{pid}/cmdline"))
+        .ok()
+        .map(|bytes| bytes.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+        .filter(|argv: &Vec<String>| !argv.is_empty())
+        .unwrap_or_else(|| vec![exe_text.clone()]);
+    let clients: Vec<String> = outcome.served.as_ref().map(crate::run::served_lines).unwrap_or_default();
+    let note = Some(format!(
+        "attached to process {pid} for {sampled_secs:.1}s; {}perf {} at {} Hz; data in {}",
+        clients.iter().map(|c| format!("{c}; ")).collect::<String>(),
+        recorded.event,
+        args.freq,
+        project.short(&scratch.to_string_lossy())
+    ));
+    let exe_path = resolved.real_path.to_string_lossy().to_string();
+    let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "perf", &argv, &cwd, started, &outcome, note)?;
+    let stats = abyss_prof::store(&db, run_id, (&exe_path, resolved.binary_id), &located)?;
+    let how = format!("perf attached to process {pid} for {sampled_secs:.1}s, {} at {} Hz", recorded.event, args.freq);
+    summarize(&db, out, run_id, &resolved.scope.variant, &stats, &how, &outcome)
+}
+
+/// Print what was recorded and the top of the profile.
+fn summarize(db: &Db, out: &Out, run_id: i64, variant: &str, stats: &abyss_prof::StoreStats, how: &str, outcome: &RunOutcome) -> Result<()> {
+    let served = outcome.served.as_ref();
     if out.json {
-        println!("{}", serde_json::json!({ "run": run_id, "samples": stats.samples, "stacks": stats.stacks, "sampler": how }));
+        println!(
+            "{}",
+            serde_json::json!({
+                "run": run_id,
+                "samples": stats.samples,
+                "stacks": stats.stacks,
+                "sampler": how,
+                "status": outcome.status,
+                "notes": outcome.notes,
+                "served": crate::run::served_json(served),
+            })
+        );
         return Ok(());
     }
-    println!(
-        "run {run_id} ({}): {} samples, {} distinct stacks ({how})",
-        resolved.scope.variant, stats.samples, stats.stacks
-    );
+    println!("run {run_id} ({variant}): {} samples, {} distinct stacks ({how})", stats.samples, stats.stacks);
+    match outcome.status.as_str() {
+        "stopped" => println!("  {}", crate::run::stopped_text(outcome)),
+        "timeout" if served.is_some_and(|s| s.ignored_stop) => println!("  did not stop when asked to"),
+        _ => {}
+    }
+    for line in served.map(crate::run::served_lines).unwrap_or_default() {
+        println!("  {line}");
+    }
+    for note in &outcome.notes {
+        println!("  note: {note}");
+    }
     if stats.samples == 0 {
-        println!("no samples: the program finished before the first sample; give it more work or raise --freq");
+        println!(
+            "{}",
+            if served.is_some() {
+                "no samples: the program used no processor time while it was watched; give it work with --while <command>"
+            } else {
+                "no samples: the program finished before the first sample; give it more work or raise --freq"
+            }
+        );
         return Ok(());
     }
     if stats.samples < 100 {
         println!("note: fewer than 100 samples; percentages below are rough");
     }
-    let table = views::prof_top(run_id).page(&db, out.rows(12), 0)?;
+    let table = views::prof_top(run_id).page(db, out.rows(12), 0)?;
     out.table(table, "");
+    crate::run::print_client_output(served);
     println!("next: abyss prof lines <function> | abyss dis <function> | abyss prof callers <function>");
     Ok(())
 }

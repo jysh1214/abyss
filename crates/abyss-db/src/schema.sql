@@ -241,6 +241,8 @@ CREATE TABLE run(
     started_at  INTEGER NOT NULL,
     duration_ms INTEGER,
     status      TEXT NOT NULL,            -- running | exited | signaled | sanitizer | timeout | error
+                                          -- | stopped (served, then ended when asked)
+                                          -- | attached (profile of a process abyss did not start)
     exit_code   INTEGER,
     signal      TEXT,
     stdout_tail TEXT,

@@ -7,6 +7,7 @@ use abyss_db::rusqlite::params;
 use abyss_db::views::{self, Scope};
 use abyss_db::{int, now, text, Db};
 use abyss_gdb::run::{Launcher, ProbeSpec, RunOutcome, RunRequest};
+use abyss_gdb::{Serve, Served};
 use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +20,166 @@ pub struct RunArgs {
     pub max_hits: usize,
     pub env: Vec<String>,
     pub stdin: Option<PathBuf>,
+    pub serve: ServeOpts,
     pub command: Vec<String>,
+}
+
+const SERVING: &str = "Long-running programs (daemons, servers)";
+
+/// Options for a program that does not end by itself. Shared by `run` and `prof record`.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct ServeOpts {
+    /// Let the program run this many seconds, then ask it to stop
+    #[arg(long = "for", value_name = "SECONDS", help_heading = SERVING)]
+    pub for_secs: Option<f64>,
+    /// Run this shell command while the program runs, then ask the program to stop
+    #[arg(long = "while", value_name = "COMMAND", help_heading = SERVING)]
+    pub while_cmd: Option<String>,
+    /// The program is ready once this local TCP port accepts connections
+    #[arg(long, value_name = "PORT", help_heading = SERVING)]
+    pub ready_port: Option<u16>,
+    /// Without --ready-port, it counts as ready after this many seconds [default: 1]
+    #[arg(long, value_name = "SECONDS", help_heading = SERVING)]
+    pub ready_after: Option<f64>,
+    /// Signal that asks the program to stop: TERM, INT, HUP, QUIT, USR1, USR2 [default: TERM]
+    #[arg(long, value_name = "SIGNAL", help_heading = SERVING)]
+    pub stop_signal: Option<String>,
+    /// Seconds the program gets to end after that signal [default: 10]
+    #[arg(long, value_name = "SECONDS", help_heading = SERVING)]
+    pub stop_grace: Option<f64>,
+}
+
+impl ServeOpts {
+    /// True when the program is to be served: `--for` or `--while` was given.
+    pub fn is_set(&self) -> bool {
+        self.for_secs.is_some() || self.while_cmd.is_some()
+    }
+
+    /// The first option given that only adjusts how a program is served.
+    pub fn adjustment(&self) -> Option<&'static str> {
+        [
+            (self.ready_port.is_some(), "--ready-port"),
+            (self.ready_after.is_some(), "--ready-after"),
+            (self.stop_signal.is_some(), "--stop-signal"),
+            (self.stop_grace.is_some(), "--stop-grace"),
+        ]
+        .into_iter()
+        .find(|(given, _)| *given)
+        .map(|(_, flag)| flag)
+    }
+
+    /// The schedule these options describe, or `None` for a program that ends by itself.
+    /// `timeout` is the most a `--while` command may take when there is no `--for`.
+    pub fn to_serve(&self, timeout: f64) -> Result<Option<Serve>> {
+        if !self.is_set() {
+            if let Some(flag) = self.adjustment() {
+                bail!("{flag} is for a long-running program: add --for <seconds> or --while <command>");
+            }
+            return Ok(None);
+        }
+        let seconds = |value: f64, flag: &str| -> Result<Duration> {
+            if !value.is_finite() || value < 0.0 {
+                bail!("{flag} expects a number of seconds, got {value}");
+            }
+            Ok(Duration::from_secs_f64(value))
+        };
+        let (limit, flag) = match self.for_secs {
+            Some(secs) => (seconds(secs, "--for")?, "--for"),
+            None => (seconds(timeout, "--timeout")?, "--timeout"),
+        };
+        if let Some(command) = &self.while_cmd {
+            if command.trim().is_empty() {
+                bail!("--while expects a shell command");
+            }
+        }
+        // The port is the sign that this program is ready, so it must not be open yet:
+        // the client would be talking to whatever else is listening there.
+        if let Some(port) = self.ready_port {
+            if abyss_gdb::serve::port_open(port) {
+                bail!(
+                    "port {port} already accepts connections before the program has started; something else is \
+                     listening there (an earlier instance of the program?)"
+                );
+            }
+        }
+        let mut serve = Serve::new(Some(limit), self.while_cmd.clone());
+        serve.limit_flag = flag.to_string();
+        serve.ready_port = self.ready_port;
+        if let Some(secs) = self.ready_after {
+            serve.ready_after = seconds(secs, "--ready-after")?;
+        }
+        if let Some(secs) = self.stop_grace {
+            serve.grace = seconds(secs, "--stop-grace")?;
+        }
+        match &self.stop_signal {
+            Some(name) => serve.with_stop_signal(name).map(Some),
+            None => Ok(Some(serve)),
+        }
+    }
+}
+
+/// One line per thing worth knowing about how a program was served: for how long, and
+/// what the client command did.
+pub fn served_lines(served: &Served) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(client) = &served.client {
+        let secs = client.duration_ms as f64 / 1000.0;
+        lines.push(match (client.cut_short, client.exit_code) {
+            (true, _) => format!("client `{}`: stopped after {secs:.1}s, before it finished", client.command),
+            (false, Some(code)) => format!("client `{}`: exit status {code} after {secs:.1}s", client.command),
+            (false, None) => format!("client `{}`: ended by a signal after {secs:.1}s", client.command),
+        });
+    }
+    lines
+}
+
+pub fn served_json(served: Option<&Served>) -> serde_json::Value {
+    let Some(served) = served else { return serde_json::Value::Null };
+    serde_json::json!({
+        "ready_ms": served.ready_ms,
+        "served_ms": served.served_ms(),
+        "stop_signal": served.stop_signal,
+        "ignored_stop": served.ignored_stop,
+        "client": served.client.as_ref().map(|c| serde_json::json!({
+            "command": c.command,
+            "exit_code": c.exit_code,
+            "duration_ms": c.duration_ms,
+            "cut_short": c.cut_short,
+            "stdout_tail": c.stdout_tail,
+            "stderr_tail": c.stderr_tail,
+        })),
+    })
+}
+
+/// The part of a stored run's note that says how it was served.
+pub fn served_note(served: Option<&Served>) -> String {
+    let Some(served) = served else { return String::new() };
+    let mut parts = Vec::new();
+    if let Some(ms) = served.served_ms() {
+        parts.push(format!("served {:.1}s until {}", ms as f64 / 1000.0, served.stop_signal));
+    }
+    parts.extend(served_lines(served));
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{}; ", parts.join("; "))
+    }
+}
+
+/// Print the tails of the client command's output.
+pub fn print_client_output(served: Option<&Served>) {
+    let Some(client) = served.and_then(|s| s.client.as_ref()) else { return };
+    for (name, textv) in [("client stdout", &client.stdout_tail), ("client stderr", &client.stderr_tail)] {
+        let lines: Vec<&str> = textv.lines().collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let shown = 8usize;
+        println!("\n[{name}{}]", if lines.len() > shown { format!(", last {shown} lines") } else { String::new() });
+        for line in lines.iter().skip(lines.len().saturating_sub(shown)) {
+            println!("  {}", abyss_gdb::mi::clip(line, 200));
+        }
+    }
 }
 
 pub struct Resolved {
@@ -244,14 +404,29 @@ pub fn cmd_run(project: &Project, out: &Out, args: &RunArgs) -> Result<()> {
         scratch: scratch.clone(),
         symbolizer: symbolizer(project),
         stdin: args.stdin.clone(),
+        serve: args.serve.to_serve(args.timeout)?,
     };
     let started = now();
     let outcome = abyss_gdb::record_run(&request).context("running under gdb")?;
     let mut argv = vec![resolved.program.to_string_lossy().to_string()];
     argv.extend(args.command[1..].iter().cloned());
-    let note = Some(format!("full output in {}", project.short(&scratch.to_string_lossy())));
+    let note = Some(format!("{}full output in {}", served_note(outcome.served.as_ref()), project.short(&scratch.to_string_lossy())));
     let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "gdb", &argv, &cwd, started, &outcome, note)?;
     report(project, &db, out, run_id, &resolved.scope, &outcome)
+}
+
+/// How a served program ended, for the first line of the report.
+pub fn stopped_text(outcome: &RunOutcome) -> String {
+    let served = outcome.served.as_ref();
+    let signal = served.map(|s| s.stop_signal.clone()).unwrap_or_else(|| "a signal".into());
+    let how = match outcome.exit_code {
+        Some(code) => format!("exit status {code}"),
+        None => "ended by the signal".to_string(),
+    };
+    match served.and_then(|s| s.served_ms()) {
+        Some(ms) => format!("served {:.1}s, then stopped with {signal} ({how})", ms as f64 / 1000.0),
+        None => format!("stopped with {signal} ({how})"),
+    }
 }
 
 fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, outcome: &RunOutcome) -> Result<()> {
@@ -276,6 +451,7 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
                 "stdout_tail": outcome.stdout_tail,
                 "stderr_tail": outcome.stderr_tail,
                 "notes": outcome.notes,
+                "served": served_json(outcome.served.as_ref()),
             })
         );
         return Ok(());
@@ -284,10 +460,15 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
         "exited" => format!("exited with status {}", outcome.exit_code.unwrap_or(0)),
         "signaled" => format!("killed by {}", outcome.signal.clone().unwrap_or_else(|| "a signal".into())),
         "sanitizer" => "stopped by a sanitizer report".to_string(),
+        "timeout" if outcome.served.as_ref().is_some_and(|s| s.ignored_stop) => "did not stop when asked to".to_string(),
         "timeout" => "did not finish before the timeout".to_string(),
+        "stopped" => stopped_text(outcome),
         other => other.to_string(),
     };
     println!("run {run_id} ({}): {result}, {:.2}s", scope.variant, outcome.duration_ms as f64 / 1000.0);
+    for line in outcome.served.as_ref().map(served_lines).unwrap_or_default() {
+        println!("  {line}");
+    }
     for note in &outcome.notes {
         println!("  note: {note}");
     }
@@ -356,9 +537,16 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
             println!("  {}", abyss_gdb::mi::clip(line, 200));
         }
     }
+    print_client_output(outcome.served.as_ref());
     if !findings.is_empty() {
         let first = findings.rows[0][0].show();
         println!("\nnext: abyss finding {first}   (stacks and locals)");
+    }
+    if outcome.status == "timeout" && outcome.served.is_none() {
+        println!(
+            "hint: if this program is meant to keep running (a daemon, a server), serve it instead of waiting for it \
+             to end: abyss run --for <seconds> -- <program>, or --while <command> to run a client against it"
+        );
     }
     let crashed = outcome.findings.iter().any(|f| f.facet == "crash");
     if crashed && scope.kind == "plain" {

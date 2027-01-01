@@ -96,11 +96,17 @@ pub struct QemuOptions {
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
     pub scratch: PathBuf,
+    /// The program does not end by itself: serve, then ask it to stop.
+    pub serve: Option<abyss_gdb::Serve>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct QemuRecorded {
     pub exit_code: Option<i32>,
+    /// The signal that ended the program, when one did.
+    pub signal: Option<String>,
+    /// How serving went, for a long-running program.
+    pub served: Option<abyss_gdb::Served>,
     pub duration_ms: u64,
     pub stdout_tail: String,
     pub stderr_tail: String,
@@ -119,14 +125,22 @@ pub fn record(opts: &QemuOptions) -> Result<QemuRecorded> {
     cmd.arg("-plugin").arg(format!("{},out={},period={}", plugin.display(), samples.display(), opts.period.max(1)));
     cmd.arg(&opts.program).args(&opts.args).current_dir(&opts.cwd).envs(opts.env.iter().cloned());
     let started = std::time::Instant::now();
-    let status = cmd
-        .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&stdout_path)?)
-        .stderr(std::fs::File::create(&stderr_path)?)
-        .status()
-        .with_context(|| format!("starting {}", opts.qemu))?;
+    cmd.stdin(Stdio::null()).stdout(std::fs::File::create(&stdout_path)?).stderr(std::fs::File::create(&stderr_path)?);
+    let (status, served) = match &opts.serve {
+        Some(serve) => {
+            let mut child = cmd.spawn().with_context(|| format!("starting {}", opts.qemu))?;
+            // A signal sent to the emulator is handed on to the program inside it.
+            let emulator = |child: &std::process::Child| Some(child.id() as i32);
+            let (status, served) = abyss_gdb::serve::supervise(&mut child, serve, &opts.cwd, &opts.scratch, &emulator, None);
+            (status, Some(served))
+        }
+        None => (Some(cmd.status().with_context(|| format!("starting {}", opts.qemu))?), None),
+    };
+    let (exit_code, signal) = crate::ending(status);
     Ok(QemuRecorded {
-        exit_code: status.code(),
+        exit_code,
+        signal,
+        served,
         duration_ms: started.elapsed().as_millis() as u64,
         stdout_tail: crate::tail(&stdout_path, 4000),
         stderr_tail: crate::tail(&stderr_path, 4000),
@@ -157,7 +171,13 @@ pub struct QemuProfile {
 pub fn parse(text: &str) -> QemuProfile {
     let mut out = QemuProfile::default();
     let hex = |s: &str| u64::from_str_radix(s, 16).ok();
-    for line in text.lines() {
+    // An emulator that was ended by a signal can leave half a record at the end; a
+    // record counts only when its line is complete.
+    let complete = match text.rfind('\n') {
+        Some(last) => &text[..=last],
+        None => "",
+    };
+    for line in complete.lines() {
         let mut parts = line.split(' ');
         match parts.next() {
             Some("S") => {
@@ -256,5 +276,21 @@ mod tests {
         assert_eq!(p.mappings[0], (0x555555555000, 0x555555558000, 0, "/x/demo".to_string()));
         assert_eq!(p.program.as_ref().unwrap().2, "/x/demo with space");
         assert_eq!(p.period, 500000);
+    }
+
+    #[test]
+    fn a_file_cut_off_mid_record_loses_only_that_record() {
+        // Records in the order the plugin writes them when the emulator is ended by a
+        // signal: mappings first, no totals, the last sample half written.
+        let text = "X 10000 20000 /x/srvd
+M 10000 30000 0 /x/srvd
+S 0 10a00 10b00 10c00
+S 0 10a04 10b";
+        let p = parse(text);
+        assert_eq!(p.samples.len(), 1, "the half-written sample must not count");
+        assert_eq!(p.samples[0].pc, 0x10a00);
+        assert_eq!(p.mappings.len(), 1);
+        assert_eq!(p.period, 0, "no totals record was written");
+        assert!(parse("S 0 10a00 10b00").samples.is_empty());
     }
 }

@@ -254,6 +254,7 @@ pub fn cmd_daemon(project: &Project, revision: Option<&str>, variant: Option<&st
             scratch: scratch_dir(project, &format!("session-{id}")),
             symbolizer: symbolizer(project),
             stdin: None,
+            serve: None,
         };
         (request, socket_path(project, id))
     };

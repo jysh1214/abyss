@@ -15,6 +15,12 @@ tool at the moment they matter; they are collected here so they can be read in a
 
 - `abyss run` starts one program. A script or test runner that launches several programs
   is not followed into its children.
+- The same holds for a long-running program (`--for`, `--while`): a daemon that forks
+  into the background is lost at the fork, and has to be started with its foreground
+  option.
+- Findings come only from programs abyss starts. A process that is already running, a
+  service started by systemd for example, can be profiled (`prof record --pid`) but not
+  checked for sanitizer reports or crashes, and a debug session cannot attach to it.
 - LeakSanitizer is off, because it cannot work under a debugger. On RISC-V under QEMU it
   would not work without a debugger either.
 - A crash shows where damage was noticed, not where it was done. When the program counter
@@ -27,7 +33,8 @@ tool at the moment they matter; they are collected here so they can be read in a
 
 - On an x86-64 host, RISC-V programs run in QEMU user mode behind its gdbstub. That stub
   cannot interrupt a running program, so a hang is recorded without a stack and
-  `dbg interrupt` is unavailable.
+  `dbg interrupt` is unavailable. The same goes for a served program that ignores the
+  stop signal.
 - Sanitizer variants need compiler-rt for riscv64 in the LLVM install
   (`tools/riscv64-compiler-rt.sh`). ASan, UBSan and TSan then work under QEMU.
 - On a RISC-V host: abyss itself builds for riscv64, and reading a report, disassembly,
@@ -48,7 +55,10 @@ tool at the moment they matter; they are collected here so they can be read in a
   that. Its frame-pointer call chains can miss the caller of a leaf function that has no
   frame of its own.
 - The GDB sampler (`--sampler gdb`) is slow and coarse; it exists for machines without
-  `perf`.
+  `perf`. It takes no samples while a served program shuts down.
+- `prof record --pid` needs `perf` and a process of your own user, and samples only that
+  process's user-space code. A process running in an emulator cannot be sampled this
+  way: `perf` would see the emulator.
 
 ## Static facts
 

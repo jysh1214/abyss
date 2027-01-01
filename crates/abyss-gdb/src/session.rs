@@ -129,6 +129,7 @@ impl Session {
             self.state = State::Exited;
             let how = match stop.reason.as_str() {
                 "exited-signalled" => format!("killed by {}", stop.signal.clone().unwrap_or_default()),
+                "exited-unreported" => "is gone; the debugger was not told how it ended".to_string(),
                 _ => format!("exited with status {}", stop.exit_code.unwrap_or(0)),
             };
             let mut text = format!("program {how}; the session is over");

@@ -15,6 +15,10 @@
  *   X <start_code> <end_code> <path>         the program's own text range
  *   T <samples> <period>                     totals
  *
+ * M and X records are written as soon as a sample needs them, not at the end, and the
+ * file is flushed regularly: a program that is ended by a signal takes the emulator
+ * with it, and no exit callback runs then. Only the T record needs a normal exit.
+ *
  * Built on demand by `abyss prof record` against the qemu-plugin.h of the emulator in use.
  */
 
@@ -30,6 +34,10 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 #define MAX_DEPTH 64
 #define MAX_VCPUS 1024
+#define MAX_MAPS 4096
+/* Samples between flushes of the output, and between looks at the process map for a
+ * program counter that no known mapping explains. */
+#define FLUSH_EVERY 256
 
 typedef struct {
     uint64_t count; /* instructions executed since the last sample */
@@ -52,6 +60,67 @@ static uint64_t n_samples;
 static FILE *out;
 static GMutex lock;
 static VcpuRegs regs[MAX_VCPUS];
+
+/* Mappings already written as M records. */
+static struct {
+    uint64_t start, end;
+} known[MAX_MAPS];
+static size_t n_known;
+static bool program_written;
+static uint64_t last_map_scan; /* value of n_samples at the last look at the map */
+
+static bool is_known(uint64_t addr)
+{
+    for (size_t i = 0; i < n_known; i++) {
+        if (addr >= known[i].start && addr < known[i].end) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Write an M record for every file mapping not written yet. Call with the lock held.
+ *
+ * With the default guest base of 0, guest addresses are host addresses and the process's
+ * own map lists every file the program loaded. The emulator never runs guest pages
+ * directly, so guest files are the mappings that are not executable on the host;
+ * executable ones are the emulator's own code. */
+static void write_new_mappings(void)
+{
+    if (!program_written) {
+        const char *binary = qemu_plugin_path_to_binary();
+        fprintf(out, "X %" PRIx64 " %" PRIx64 " %s\n", qemu_plugin_start_code(), qemu_plugin_end_code(),
+                binary ? binary : "");
+        program_written = true;
+    }
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) {
+        return;
+    }
+    char line[4096];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long start, end, offset;
+        char perms[8], path[3072];
+        path[0] = '\0';
+        if (sscanf(line, "%llx-%llx %7s %llx %*s %*s %3071[^\n]", &start, &end, perms, &offset, path) < 4 ||
+            strchr(perms, 'x') || path[0] != '/') {
+            continue;
+        }
+        bool seen = false;
+        for (size_t i = 0; i < n_known && !seen; i++) {
+            seen = known[i].start == start && known[i].end == end;
+        }
+        if (seen || n_known == MAX_MAPS) {
+            continue;
+        }
+        known[n_known].start = start;
+        known[n_known].end = end;
+        n_known++;
+        fprintf(out, "M %llx %llx %llx %s\n", start, end, offset, path);
+    }
+    fclose(maps);
+    fflush(out);
+}
 
 static bool read_reg(struct qemu_plugin_register *handle, GByteArray *buf, uint64_t *value)
 {
@@ -103,12 +172,22 @@ static void on_sample(unsigned int vcpu, void *userdata)
     }
 
     g_mutex_lock(&lock);
+    /* A program counter outside every mapping written so far: the program has loaded
+     * something since. Look again, but not for every such sample: code that lives in no
+     * file at all would make that a look per sample. */
+    if (!is_known(tb->pcs[idx]) && (n_known == 0 || n_samples - last_map_scan >= FLUSH_EVERY)) {
+        last_map_scan = n_samples;
+        write_new_mappings();
+    }
     fprintf(out, "S %u %" PRIx64 " %" PRIx64, vcpu, tb->pcs[idx], ra);
     for (size_t i = 0; i < depth; i++) {
         fprintf(out, " %" PRIx64, frames[i]);
     }
     fputc('\n', out);
     n_samples++;
+    if (n_samples % FLUSH_EVERY == 0) {
+        fflush(out);
+    }
     g_mutex_unlock(&lock);
 }
 
@@ -145,27 +224,8 @@ static void on_vcpu_init(qemu_plugin_id_t id, unsigned int vcpu)
 static void on_plugin_exit(qemu_plugin_id_t id, void *userdata)
 {
     g_mutex_lock(&lock);
-    /* With the default guest base of 0, guest addresses are host addresses and the
-     * process's own map lists every file the program loaded. The emulator never runs
-     * guest pages directly, so guest files are the mappings that are not executable on
-     * the host; executable ones are the emulator's own code. */
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (maps) {
-        char line[4096];
-        while (fgets(line, sizeof(line), maps)) {
-            unsigned long long start, end, offset;
-            char perms[8], path[3072];
-            path[0] = '\0';
-            if (sscanf(line, "%llx-%llx %7s %llx %*s %*s %3071[^\n]", &start, &end, perms, &offset, path) >= 4 &&
-                !strchr(perms, 'x') && path[0] == '/') {
-                fprintf(out, "M %llx %llx %llx %s\n", start, end, offset, path);
-            }
-        }
-        fclose(maps);
-    }
-    const char *binary = qemu_plugin_path_to_binary();
-    fprintf(out, "X %" PRIx64 " %" PRIx64 " %s\n", qemu_plugin_start_code(), qemu_plugin_end_code(),
-            binary ? binary : "");
+    /* Whatever was loaded without ever being sampled as a leaf: callers up the stack. */
+    write_new_mappings();
     fprintf(out, "T %" PRIu64 " %" PRIu64 "\n", n_samples, period);
     fclose(out);
     g_mutex_unlock(&lock);
