@@ -72,4 +72,5 @@ examples/demo             test program with deliberate defects
 tests/daemon/srvd.c       small TCP server with deliberate defects (a stand-in daemon)
 tests/e2e.sh              end-to-end checks over the demo and the daemon, x86-64 and riscv64
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
+tools/decomp-compare.py   measure the decompiler and compare it with the Ghidra decompiler
 ```

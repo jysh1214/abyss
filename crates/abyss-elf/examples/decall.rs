@@ -18,7 +18,7 @@ fn main() -> anyhow::Result<()> {
             let Some(code) = image.read(f.addr, f.size as usize) else { continue };
             let info = debug.as_ref().and_then(|d| d.function_at(f.addr));
             let t = Instant::now();
-            let r = decompile(image.arch, code, f.addr, info.map(|i| &i.info), types, &ctx, &Options::default());
+            let r = decompile(image.arch, code, f.addr, info.and_then(|i| i.known_info()), types, &ctx, &Options::default());
             let ms = t.elapsed().as_millis();
             if ms > slowest.0 {
                 slowest = (ms, f.name.clone());

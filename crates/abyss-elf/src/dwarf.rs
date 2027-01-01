@@ -48,9 +48,20 @@ pub struct DwFunction {
     /// Name, return type, parameters, locals and frame base, in the decompiler's model.
     pub info: FunctionInfo,
     pub inlines: Vec<InlineSite>,
+    /// The debug information has this function's name and address range and nothing
+    /// else: no declaration line, no return type, no parameters. That is what a build
+    /// with line tables only (`-g1`, `-gline-tables-only`; the sanitizer runtimes are
+    /// built that way) records for every function, and it must not be read as
+    /// `void f(void)`.
+    pub name_only: bool,
 }
 
 impl DwFunction {
+    /// What is known about the function beyond its name, if anything is.
+    pub fn known_info(&self) -> Option<&FunctionInfo> {
+        (!self.name_only).then_some(&self.info)
+    }
+
     pub fn signature(&self) -> Signature {
         Signature {
             name: self.info.name.clone(),
@@ -476,7 +487,9 @@ fn build_function<'a>(cx: &Cx<'a, '_>, st: &mut St, unit_idx: usize, node: Node<
     let name = name_through(cx, this, c::DW_AT_name)
         .or_else(|| linkage.clone())
         .unwrap_or_else(|| format!("sub_{low:x}"));
-    let ret = match attr_through(cx, this, c::DW_AT_type) {
+    let typed = attr_through(cx, this, c::DW_AT_type);
+    let has_type = typed.is_some();
+    let ret = match typed {
         Some((unit, value)) => die_ref(cx, unit, &value).map(|t| type_of(cx, st, t, 0)),
         None => Some(st.void),
     };
@@ -488,6 +501,12 @@ fn build_function<'a>(cx: &Cx<'a, '_>, st: &mut St, unit_idx: usize, node: Node<
     collect_scope(cx, st, unit_idx, node, &mut acc, 0, 0);
     acc.inlines.sort_by_key(|i| (i.low, i.depth));
 
+    let name_only = !has_type
+        && line.is_none()
+        && acc.params.is_empty()
+        && acc.locals.is_empty()
+        && !acc.variadic
+        && matches!(frame_base, FrameBase::Unknown);
     Some(DwFunction {
         linkage,
         low,
@@ -496,6 +515,7 @@ fn build_function<'a>(cx: &Cx<'a, '_>, st: &mut St, unit_idx: usize, node: Node<
         line,
         info: FunctionInfo { name, ret, params: acc.params, locals: acc.locals, variadic: acc.variadic, frame_base },
         inlines: acc.inlines,
+        name_only,
     })
 }
 

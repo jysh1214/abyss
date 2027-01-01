@@ -59,6 +59,8 @@ pub struct Image {
     /// PLT stub address -> imported function name.
     pub plt: HashMap<u64, String>,
     data: Vec<u8>,
+    /// Function start -> whether it can return, as far as it has been asked.
+    returns: std::sync::Mutex<HashMap<u64, bool>>,
 }
 
 pub fn arch_name(arch: Arch) -> &'static str {
@@ -204,7 +206,30 @@ impl Image {
             objects,
             plt,
             data,
+            returns: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Whether the function that starts at `addr` can return to its caller, judged from
+    /// its code (see [`abyss_decomp::can_return`]) and remembered. `None` if no function
+    /// starts there or its code is not in the file.
+    pub fn returns_at(&self, addr: u64, ctx: &dyn abyss_decomp::Context) -> Option<bool> {
+        /// Larger functions are taken to return without being looked at.
+        const MAX_BYTES: u64 = 1 << 20;
+        if let Some(known) = self.returns.lock().ok()?.get(&addr) {
+            return Some(*known);
+        }
+        let f = self.function_at(addr)?;
+        if f.size == 0 || f.size > MAX_BYTES {
+            return None;
+        }
+        let code = self.read(f.addr, f.size as usize)?;
+        // While this one is being looked at it counts as returning: functions that
+        // call or jump to each other must not wait for each other's answer.
+        self.returns.lock().ok()?.insert(addr, true);
+        let answer = abyss_decomp::can_return(self.arch, code, f.addr, ctx);
+        self.returns.lock().ok()?.insert(addr, answer);
+        Some(answer)
     }
 
     pub fn text_size(&self) -> u64 {
@@ -473,11 +498,16 @@ impl abyss_decomp::Context for ImageContext<'_> {
     }
 
     fn signature_at(&self, addr: u64) -> Option<abyss_decomp::Signature> {
-        self.debug?.function_at(addr).map(|f| f.signature())
+        // A function the debug information only names has no known prototype.
+        self.debug?.function_at(addr).filter(|f| !f.name_only).map(|f| f.signature())
     }
 
     fn line_at(&self, addr: u64) -> Option<u32> {
         self.debug?.line_at(addr).map(|l| l.line)
+    }
+
+    fn returns_at(&self, addr: u64) -> Option<bool> {
+        self.image.returns_at(addr, self)
     }
 }
 

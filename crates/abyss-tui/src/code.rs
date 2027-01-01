@@ -674,7 +674,7 @@ pub fn build_pseudo(f: &FunctionRef, loaded: &mut Loaded, width: usize) -> (Vec<
     let opts = abyss_decomp::Options::default();
     let arch = image.arch;
     let result = guarded("the decompiler", || {
-        abyss_decomp::decompile(arch, code, f.addr, info.map(|x| &x.info), types, &image_ctx, &opts)
+        abyss_decomp::decompile(arch, code, f.addr, info.and_then(|x| x.known_info()), types, &image_ctx, &opts)
     });
     let result = match result {
         Ok(r) => r,

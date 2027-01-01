@@ -82,13 +82,13 @@ tests/daemon/srvd.c       small TCP server with deliberate defects (a stand-in d
 tests/e2e.sh              end-to-end checks over the demo and the stand-in daemon
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
 tools/build-portable.sh   statically linked abyss binary, base instruction set on RISC-V
+tools/decomp-compare.py   measure the decompiler and compare it with the Ghidra decompiler
 ```
 
 Both plugin sources are embedded in the `abyss` binary and compiled on first use: the
 clang plugin with the host C++ compiler against the headers of the configured LLVM, the
 QEMU plugin against the emulator's `qemu-plugin.h`.
 
-## Long-running programs
 ## A report that is read somewhere else
 
 The report names files by absolute path: the binaries it indexed and the sources they
@@ -118,6 +118,7 @@ finding's fingerprint is made). That matters because a binary built before the m
 still names its sources by the old location in its debug info, and would otherwise
 bring the old paths back with every run.
 
+## Long-running programs
 
 `abyss-gdb/src/serve.rs` holds the schedule of a served run (`--for`, `--while`): ready,
 client command, stop signal, grace period. `Driver::step` is asked regularly by whoever
@@ -241,6 +242,47 @@ checks that the copy alone prints exactly what was printed at home. It then does
 server on a port of 127.0.0.1, is served, stopped and profiled, also while already
 running. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.
+
+### Measuring the decompiler
+
+`cargo test -p abyss-decomp` checks that pseudo-C means the right thing: the structured
+statement tree is run by an interpreter and compared with what the compiled functions
+return. Whether it *reads* well is measured over a corpus, and against another
+decompiler:
+
+```sh
+cargo run --release -p abyss-elf --example decsurvey -- <elf>... > ours.jsonl
+tools/decomp-compare.py totals ours.jsonl
+tools/decomp-compare.py diff before.jsonl after.jsonl        # what a change did
+tools/decomp-compare.py reference ours.jsonl ref.jsonl       # the same functions through Ghidra
+tools/decomp-compare.py compare ours.jsonl ref.jsonl --worst 10
+```
+
+`decsurvey` writes one line per function: time, warnings, gotos left, and the pseudo-C.
+`reference` needs radare2 with the r2ghidra plugin on PATH (Ghidra's decompiler without
+Java); it is a yardstick only, nothing of it is part of abyss. `--worst` prints the
+smallest functions for which the reference needs no `goto` and abyss does, with both
+outputs. Those are the cases worth reading: each of the structuring steps below came
+from one of them.
+
+What the structuring does before it emits code along the dominator tree
+(`abyss-decomp/src/structure.rs`):
+
+- **Merges tests the compiler copied.** Jump threading lets a block end in its own copy
+  of `x = ...; if (c)` instead of falling into the block that has it. As two tests with
+  the same targets they cost a `goto`; the copy is replaced by a jump to the original.
+- **Copies small shared blocks** that sit between two merge points of one dominator
+  (`x = 0;` before a join other paths reach with another `x`), so that the join behind
+  is the only merge point.
+- **Chooses where `break` goes.** Of the ways out of a loop, a small one that only
+  returns is repeated where it is used, one that a single jump reaches and that ends in
+  returns is written at that jump, and `break` is given to the one the function goes
+  on with, whether the loop dominates it or not.
+
+Before that, the control-flow graph ends a block at a call to a function that cannot
+return. Imported ones are known by name; for a function in the same file,
+`abyss_decomp::can_return` looks at its code: one with no return, no jump through a
+register and no jump to code that can return does not come back.
 
 The decompiler has a larger corpus test that is off by default:
 `crates/abyss-decomp/tests/fixtures/build.sh corpus <dir>` builds static C libraries for

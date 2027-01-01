@@ -112,6 +112,48 @@ pub trait Context {
 
     /// Source line for the instruction at `addr`.
     fn line_at(&self, addr: u64) -> Option<u32>;
+
+    /// Whether the function that starts at `addr` can return to its caller. `Some(false)`
+    /// ends the caller's code at every call to it; [`can_return`] answers this from the
+    /// function's own code. `None`: not known, which is treated as returning.
+    fn returns_at(&self, _addr: u64) -> Option<bool> {
+        None
+    }
+}
+
+/// Can a function with this code return to its caller?
+///
+/// It can if it contains a return, a jump through a register or memory (which may be a
+/// tail call), a jump to other code that can return, or bytes that do not decode. A
+/// function without any of these only ever leaves through calls, and such a function
+/// does not come back: `abort`, a failed-assertion handler, a wrapper around `exit`.
+/// The scan is linear and cautious: a return that is never reached still counts.
+pub fn can_return(arch: Arch, code: &[u8], addr: u64, ctx: &dyn Context) -> bool {
+    let end = addr + code.len() as u64;
+    let insns = disassemble(arch, code, addr);
+    let Some(last) = insns.last() else { return true };
+    // Running off the end into whatever comes next is not something to reason about.
+    if !matches!(last.kind, InsnKind::Call | InsnKind::IndirectCall | InsnKind::Jump | InsnKind::Trap) {
+        return true;
+    }
+    for insn in &insns {
+        match insn.kind {
+            InsnKind::Ret | InsnKind::IndirectJump | InsnKind::Invalid => return true,
+            InsnKind::Jump | InsnKind::CondJump => {
+                let Some(target) = insn.target else { return true };
+                if target >= addr && target < end {
+                    continue;
+                }
+                // A jump out of the function is a tail call.
+                let named_noreturn = ctx.symbol_at(target).is_some_and(|name| cfg::is_noreturn_name(&name));
+                if !named_noreturn && ctx.returns_at(target) != Some(false) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// A [`Context`] that knows nothing. Useful for tests and for stripped input.
@@ -172,6 +214,11 @@ pub struct Stats {
     pub gotos: usize,
     /// Instructions the lifter had no semantics for (emitted as `__asm("...")`).
     pub unlifted: usize,
+}
+
+/// Diagnostic: why `goto`s were emitted on this thread so far, with counts.
+pub fn goto_reasons() -> Vec<(&'static str, u64)> {
+    structure::goto_reasons()
 }
 
 /// Result of [`decompile`].

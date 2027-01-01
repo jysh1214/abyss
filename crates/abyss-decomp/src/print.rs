@@ -2401,7 +2401,11 @@ pub(crate) fn print(i: &PrintInput) -> Printed {
     }
     let mut warnings = std::mem::take(&mut pr.warnings);
     for v in &pr.vars {
-        if v.kind == VarKind::Reg && v.used && !v.name.ends_with("_base") {
+        // The thread pointer and the global pointer are set once for the thread or the
+        // program and read everywhere: `fs_base` and `gs_base` on x86-64, `tp` and `gp`
+        // on RISC-V. Reading one of them is not a sign of anything missing.
+        let fixed = v.name.ends_with("_base") || v.name == "tp" || v.name == "gp";
+        if v.kind == VarKind::Reg && v.used && !fixed {
             warnings.push(format!(
                 "reads register {} that this function never sets (left by a caller or a call)",
                 v.name

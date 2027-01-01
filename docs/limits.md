@@ -90,8 +90,19 @@ tool at the moment they matter; they are collected here so they can be read in a
   call and whether a function returns a value are guesses, and types are only widths.
 - Temporaries that hold pointers are typed `long`, so `a->data[i]` can print as
   `*(double *)(v3 + v8)`.
-- About three in ten functions of a static C library keep `goto`s; code with debug info
-  fares better.
+- About one in six functions keeps `goto`s, mostly large ones: nine in ten functions of
+  more than 300 instructions do, half of those between 101 and 300, one in eight of
+  those between 31 and 100. Some of that
+  is how the code was written or what the optimizer made of it, and no structure
+  expresses it; the Ghidra decompiler keeps a `goto` in more functions of the same
+  corpus (docs/internals.md, "Measuring the decompiler").
+- Debug information that has only line tables (`-g1`, `-gline-tables-only`; the
+  sanitizer runtimes are built that way) names a function and says nothing of its
+  parameters or what it returns. Such a function is decompiled like one without debug
+  information: arguments and return value are guesses from the code.
+- Whether a function can return is judged from its code, cautiously. A function that
+  never returns but contains a return instruction it never reaches is taken to return,
+  and code after a call to it is shown as if it ran.
 - x87, AVX-512 and other instructions it has no semantics for appear as `__asm("...")`.
   Packed SSE/AVX operations appear as named operations whose data flow is right but
   whose meaning is not modelled.

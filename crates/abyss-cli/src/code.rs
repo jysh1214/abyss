@@ -203,7 +203,7 @@ pub fn dec(project: &Project, sel: &Sel, out: &Out, name: &str, addrs: bool, lin
     let types = debug.as_ref().map(|d| &d.types).unwrap_or(&empty_types);
     let ctx = ImageContext { image: &t.image, debug: debug.as_ref() };
     let opts = Options { show_addrs: addrs, show_lines: lines, ..Options::default() };
-    let result = abyss_decomp::decompile(t.image.arch, &t.code, t.function.addr, info.map(|f| &f.info), types, &ctx, &opts);
+    let result = abyss_decomp::decompile(t.image.arch, &t.code, t.function.addr, info.and_then(|f| f.known_info()), types, &ctx, &opts);
 
     if out.json {
         println!(

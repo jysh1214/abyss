@@ -47,6 +47,7 @@ dependencies = [
  "cpp_demangle",
  "gimli",
  "object",
+ "serde_json",
 ]
 
 [[package]]

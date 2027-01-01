@@ -178,11 +178,11 @@ pub(crate) fn build_cfg(
             }
             InsnKind::Call => {
                 if let Some(t) = d.target {
-                    if let Some(name) = ctx.symbol_at(t) {
-                        if is_noreturn_name(&name) {
-                            noret[i] = true;
-                            leader[i + 1] = true;
-                        }
+                    // By name for what is only imported, by its code for what is here.
+                    let named = ctx.symbol_at(t).is_some_and(|name| is_noreturn_name(&name));
+                    if named || ctx.returns_at(t) == Some(false) {
+                        noret[i] = true;
+                        leader[i + 1] = true;
                     }
                 }
             }
