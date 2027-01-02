@@ -275,9 +275,17 @@ What the structuring does before it emits code along the dominator tree
   (`x = 0;` before a join other paths reach with another `x`), so that the join behind
   is the only merge point.
 - **Chooses where `break` goes.** Of the ways out of a loop, a small one that only
-  returns is repeated where it is used, one that a single jump reaches and that ends in
-  returns is written at that jump, and `break` is given to the one the function goes
-  on with, whether the loop dominates it or not.
+  returns is repeated where it is used; one that a single jump reaches is written at
+  that jump if it ends in returns, or if all it does afterwards is go where `break`
+  goes (`found = 1; break;`); and `break` is given to the place that would otherwise
+  need the most `goto`s, whether the loop dominates it or not.
+- **Puts assignments into compound conditions.** `if (a) { v = f(x); if (v == 0) ...`
+  with a shared else is `if (a && (v = f(x)) == 0)`; as nested ifs the shared part
+  needs a `goto`.
+- **Tries more than one setting.** Each of these steps helps most functions and hurts a
+  few. A function that still has `goto`s is structured again with a step switched off
+  or the last one switched on, and the result with the fewest `goto`s is kept. The
+  assignments go into conditions only where that removes a `goto`.
 
 Before that, the control-flow graph ends a block at a call to a function that cannot
 return. Imported ones are known by name; for a function in the same file,

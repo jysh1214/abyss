@@ -90,8 +90,8 @@ tool at the moment they matter; they are collected here so they can be read in a
   call and whether a function returns a value are guesses, and types are only widths.
 - Temporaries that hold pointers are typed `long`, so `a->data[i]` can print as
   `*(double *)(v3 + v8)`.
-- About one in six functions keeps `goto`s, mostly large ones: nine in ten functions of
-  more than 300 instructions do, half of those between 101 and 300, one in eight of
+- About one in seven functions keeps `goto`s, mostly large ones: nine in ten functions
+  of more than 300 instructions do, half of those between 101 and 300, one in ten of
   those between 31 and 100. Some of that
   is how the code was written or what the optimizer made of it, and no structure
   expresses it; the Ghidra decompiler keeps a `goto` in more functions of the same
@@ -106,6 +106,9 @@ tool at the moment they matter; they are collected here so they can be read in a
 - x87, AVX-512 and other instructions it has no semantics for appear as `__asm("...")`.
   Packed SSE/AVX operations appear as named operations whose data flow is right but
   whose meaning is not modelled.
+- A condition can contain an assignment (`if (p && (c = *p) != 0)`): the statements
+  between two tests of a compound condition are written inside it when that is the
+  only way to avoid a `goto`.
 - Its warnings say where the output is imprecise; it is never meant to be compiled.
 
 ## Terminal UI

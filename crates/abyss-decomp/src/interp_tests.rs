@@ -300,6 +300,18 @@ impl<'a> Machine<'a> {
                 }
             }
             Op::LNot => (arg!(0) & 1) ^ 1,
+            Op::SetVar(v) => {
+                let x = self.ev(b, &e.args[0], fr)?;
+                fr.vars.insert(v, x);
+                x
+            }
+            Op::Seq => {
+                let mut last = 0;
+                for a in &e.args {
+                    last = self.ev(b, a, fr)?;
+                }
+                last
+            }
             Op::LAnd => {
                 for a in &e.args {
                     if self.ev(b, a, fr)? & 1 == 0 {

@@ -68,6 +68,10 @@ struct VarOut {
     kind: VarKind,
     used: bool,
     assigned: bool,
+    /// How often the variable is read, and how many of those reads do nothing but
+    /// copy it somewhere (`var_8 = rbp;`).
+    reads: u32,
+    copies: u32,
 }
 
 /// A printed expression.
@@ -229,6 +233,8 @@ impl<'a> Pr<'a> {
                 kind: VarKind::Local,
                 used: false,
                 assigned: false,
+                reads: 0,
+                copies: 0,
             };
             // Declared parameter?
             let mut param: Option<usize> = None;
@@ -344,10 +350,16 @@ impl<'a> Pr<'a> {
         for n in nodes {
             match &n.s {
                 Stmt::Assign(v, e) => {
+                    if let Op::Var(src) = e.op {
+                        self.vars[src as usize].copies += 1;
+                    }
                     self.scan_expr(e, votes, first, order);
                     self.assigned(*v, first, order, &mut opened);
                 }
                 Stmt::Store(a, v) => {
+                    if let Op::Var(src) = v.op {
+                        self.vars[src as usize].copies += 1;
+                    }
                     self.scan_addr(a, v.ty, votes, first, order);
                     self.scan_expr(v, votes, first, order);
                 }
@@ -457,6 +469,7 @@ impl<'a> Pr<'a> {
                 first.insert(v, false);
             }
         }
+        self.vars[v as usize].reads += 1;
         if !self.vars[v as usize].used {
             self.vars[v as usize].used = true;
             order.push(v);
@@ -522,6 +535,13 @@ impl<'a> Pr<'a> {
     ) {
         match e.op {
             Op::Var(v) => self.mention(v, first, order),
+            // Assigned inside an expression: it cannot be declared there, so it counts
+            // as mentioned before any declaration could be.
+            Op::SetVar(v) => {
+                self.vars[v as usize].assigned = true;
+                self.mention(v, first, order);
+                self.vars[v as usize].reads = self.vars[v as usize].reads.saturating_sub(1);
+            }
             Op::StackAddr(o) if !in_addr => self.touch_obj(o, Ty::Void, false),
             Op::Load if e.args.len() == 1 => {
                 self.scan_addr(&e.args[0], e.ty, votes, first, order);
@@ -1567,6 +1587,36 @@ impl<'a> Pr<'a> {
                     p
                 }
             }
+            Op::SetVar(v) => {
+                let value = self.ex(&e.args[0]);
+                let vo = &self.vars[v as usize];
+                let mut p = P::new(
+                    format!("{} = {}", vo.name, value.paren(3)),
+                    2,
+                    if vo.ty == Ty::I1 { 32 } else { vo.ty.bits() },
+                    vo.signed,
+                );
+                p.dty = vo.dty;
+                p
+            }
+            Op::Seq => {
+                // `(v = e, v == k)` reads better as `(v = e) == k`.
+                if let [set, test] = e.args.as_slice() {
+                    if let (Op::SetVar(v), Op::Eq | Op::Ne | Op::Slt | Op::Sle | Op::Ult | Op::Ule) = (set.op, test.op) {
+                        let direct = test.args.len() == 2 && test.args[0].op == Op::Var(v) && !test.args[1].mentions(v);
+                        if direct {
+                            let mut folded = test.clone();
+                            folded.args[0] = set.clone();
+                            return self.ex(&folded);
+                        }
+                    }
+                }
+                let parts: Vec<String> = e.args.iter().map(|a| self.ex(a).paren(2)).collect();
+                let last = e.args.last().map(|a| self.ex(a));
+                let mut p = P::new(parts.join(", "), 1, last.as_ref().map_or(32, |l| l.w), last.as_ref().is_none_or(|l| l.sg));
+                p.dty = last.and_then(|l| l.dty);
+                p
+            }
             Op::LAnd | Op::LOr => {
                 let (sym, prec) = if e.op == Op::LAnd {
                     ("&&", 5)
@@ -2405,7 +2455,16 @@ pub(crate) fn print(i: &PrintInput) -> Printed {
         // program and read everywhere: `fs_base` and `gs_base` on x86-64, `tp` and `gp`
         // on RISC-V. Reading one of them is not a sign of anything missing.
         let fixed = v.name.ends_with("_base") || v.name == "tp" || v.name == "gp";
-        if v.kind == VarKind::Reg && v.used && !fixed {
+        // A register the callee has to preserve, whose entry value is only ever copied
+        // away: that is the function saving it, as the prologue does. The copy shows
+        // up as a statement when the place it is saved to is looked at through a
+        // pointer (a frame address handed to an unwinder).
+        const PRESERVED: [&str; 20] = [
+            "rbx", "rbp", "r12", "r13", "r14", "r15", "ra", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
+            "s10", "s11", "fp",
+        ];
+        let only_saved = PRESERVED.contains(&v.name.as_str()) && v.reads > 0 && v.reads == v.copies;
+        if v.kind == VarKind::Reg && v.used && !fixed && !only_saved {
             warnings.push(format!(
                 "reads register {} that this function never sets (left by a caller or a call)",
                 v.name

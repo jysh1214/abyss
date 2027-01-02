@@ -54,10 +54,12 @@ impl Expr {
     }
     /// Does the expression mention variable `v`?
     pub fn mentions(&self, v: u32) -> bool {
-        self.op == Op::Var(v) || self.args.iter().any(|a| a.mentions(v))
+        self.op == Op::Var(v) || self.op == Op::SetVar(v) || self.args.iter().any(|a| a.mentions(v))
     }
+    /// Does evaluating the expression do something besides producing a value: a call, or
+    /// an assignment? Such an expression may not be dropped, repeated or reordered.
     pub fn has_call(&self) -> bool {
-        matches!(self.op, Op::Call | Op::IntrinSE(_)) || self.args.iter().any(|a| a.has_call())
+        matches!(self.op, Op::Call | Op::IntrinSE(_) | Op::SetVar(_)) || self.args.iter().any(|a| a.has_call())
     }
     /// Logical negation, pushing the `!` into comparisons where that is exact.
     pub fn negate(self) -> Expr {
@@ -69,6 +71,18 @@ impl Expr {
                 a.pop().unwrap_or_else(|| Expr::cst(0, ty))
             }
             Op::Const(c) if self.ty == Ty::I1 => Expr::cst((c & 1) ^ 1, ty),
+            // The value of a sequence is that of its last part.
+            Op::Seq if !self.args.is_empty() => {
+                let mut args = self.args;
+                let last = args.pop().map(|a| a.negate());
+                args.extend(last);
+                Expr {
+                    op: Op::Seq,
+                    ty,
+                    args,
+                    src: NOV,
+                }
+            }
             Op::Eq => Expr { op: Op::Ne, ..self },
             Op::Ne => Expr { op: Op::Eq, ..self },
             Op::Slt | Op::Sle | Op::Ult | Op::Ule if int_args => {

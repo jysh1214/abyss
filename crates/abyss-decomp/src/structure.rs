@@ -19,6 +19,25 @@ use std::collections::HashMap;
 pub(crate) struct Structured {
     pub body: Vec<Node>,
     pub depth_limited: bool,
+    /// Why each `goto` in `body` was emitted.
+    reasons: Vec<&'static str>,
+}
+
+/// Choices that usually help and sometimes do not. The function is structured with
+/// the usual ones first; if that leaves `goto`s, a few other settings are tried and the
+/// result with the fewest is kept (see [`structure`]).
+#[derive(Clone, Copy)]
+struct Knobs {
+    /// Put the assignments in front of a test into the test, so that it can become part
+    /// of a compound condition: `a || (v = f(x), v == 0)`.
+    fold: bool,
+    /// Copy small blocks that sit between two merge points (`split_bridges`).
+    bridges: bool,
+    /// Merge tests the compiler copied (`merge_repeated_tests`).
+    merge_tests: bool,
+    /// `break` goes to the first way out of a loop in layout order, and nothing is
+    /// written inside the loop that is not in it.
+    plain_follow: bool,
 }
 
 fn retarget(t: &mut LTerm, from: B, to: B) {
@@ -151,7 +170,7 @@ fn merge_repeated_tests(blocks: &mut [LBlock], entry: B, reach: &[bool]) -> bool
 }
 
 /// CFG clean-up before structuring. Returns the entry block.
-fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>) -> B {
+fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>, knobs: Knobs) -> B {
     let n = blocks.len();
     let mut entry: B = 0;
     if n == 0 {
@@ -283,11 +302,11 @@ fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>) -> B
                 let (t, f) = (*t, *f);
                 let mut done = false;
                 for y in [f, t] {
-                    if y as usize == x
-                        || y == entry
-                        || npred[y as usize] != 1
-                        || !blocks[y as usize].stmts.is_empty()
-                    {
+                    // The second test may come with a couple of assignments in front
+                    // of it; they go into the condition with it.
+                    let ys = &blocks[y as usize].stmts;
+                    let joinable = ys.is_empty() || (knobs.fold && ys.len() <= 2 && ys.iter().all(|n| matches!(n.s, Stmt::Assign(..))));
+                    if y as usize == x || y == entry || npred[y as usize] != 1 || !joinable {
                         continue;
                     }
                     let LTerm::Cond(_, t2, f2) = &blocks[y as usize].term else {
@@ -315,7 +334,29 @@ fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>) -> B
                     let yterm = std::mem::replace(&mut blocks[y as usize].term, LTerm::Trap);
                     let xterm = std::mem::replace(&mut blocks[x].term, LTerm::Trap);
                     if let (LTerm::Cond(c1, _, _), LTerm::Cond(c2, _, _)) = (xterm, yterm) {
-                        let c2 = if neg { c2.negate() } else { c2 };
+                        let mut c2 = if neg { c2.negate() } else { c2 };
+                        let before = std::mem::take(&mut blocks[y as usize].stmts);
+                        if !before.is_empty() {
+                            let mut parts: Vec<Expr> = Vec::with_capacity(before.len() + 1);
+                            for node in before {
+                                if let Stmt::Assign(v, e) = node.s {
+                                    parts.push(Expr {
+                                        op: Op::SetVar(v),
+                                        ty: e.ty,
+                                        args: vec![e],
+                                        src: NOV,
+                                    });
+                                }
+                                blocks[x].term_addrs.extend(node.addrs);
+                            }
+                            parts.push(c2);
+                            c2 = Expr {
+                                op: Op::Seq,
+                                ty: Ty::I1,
+                                args: parts,
+                                src: NOV,
+                            };
+                        }
                         let c = if is_or { lor(c1, c2) } else { land(c1, c2) };
                         let mut ta = std::mem::take(&mut blocks[y as usize].term_addrs);
                         blocks[x].term_addrs.append(&mut ta);
@@ -333,7 +374,7 @@ fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>) -> B
                 }
             }
         }
-        if merge_repeated_tests(blocks, entry, &reach) {
+        if knobs.merge_tests && merge_repeated_tests(blocks, entry, &reach) {
             changed = true;
         }
         if !changed {
@@ -534,9 +575,6 @@ struct S<'a> {
     /// For a loop header: where `break` goes. That is the way out that is followed by
     /// the rest of the code, not necessarily one the loop dominates.
     follow: Vec<Option<B>>,
-    /// Blocks from which no path leads anywhere but into what they dominate: code that
-    /// ends in returns.
-    closed: Vec<bool>,
     /// Ways out of a loop that are written at the jump to them (see `Edge::InlineExit`).
     exit_inline: Vec<bool>,
     emitted: Vec<bool>,
@@ -544,6 +582,8 @@ struct S<'a> {
     depth: u32,
     depth_limited: bool,
     pending: Vec<B>,
+    knobs: Knobs,
+    reasons: Vec<&'static str>,
 }
 
 const MAX_DEPTH: u32 = 120;
@@ -690,15 +730,55 @@ impl<'a> S<'a> {
         self.exit_inline[t as usize] && !self.emitted[t as usize] && self.idom[t as usize] == src && t != src
     }
 
+    /// Where the code that `t` dominates leads to when it leaves it: `None` if it leads
+    /// to more than one place (or is too large to look at), `Some(None)` if it never
+    /// leaves (it ends in returns), `Some(Some(x))` if every way out of it goes to `x`.
+    fn leads_to(&self, t: B) -> Option<Option<B>> {
+        const MAX_BLOCKS: usize = 48;
+        let mut out: Option<B> = None;
+        let mut stack = vec![t];
+        let mut seen = 0usize;
+        while let Some(x) = stack.pop() {
+            seen += 1;
+            if seen > MAX_BLOCKS {
+                return None;
+            }
+            for &y in &self.succs[x as usize] {
+                if self.dominates(t, y) {
+                    continue;
+                }
+                match out {
+                    None => out = Some(y),
+                    Some(o) if o == y => {}
+                    Some(_) => return None,
+                }
+            }
+            stack.extend(self.children[x as usize].iter().copied());
+        }
+        Some(out)
+    }
+
     /// Choose where `break` goes for every loop, and which other ways out are written
     /// inside the loop.
     ///
     /// A loop can be left to several places. One of them can be reached with `break`;
     /// a small one that only returns is repeated at each jump to it; one that a single
-    /// jump reaches and that never rejoins the rest can be written at that jump. Any
-    /// other needs a `goto`. So `break` is given to a way out that would otherwise
-    /// need one: the code the function goes on with after the loop.
+    /// jump reaches can be written at that jump if it ends in returns, or if all it
+    /// does afterwards is go where `break` goes (`found = 1; break;`). Any other needs
+    /// a `goto`. So `break` is given to the place that would otherwise need the most:
+    /// the code the function goes on with after the loop.
     fn choose_follows(&mut self, rpo: &[B], bodies: &[(B, Vec<bool>, u32)]) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Kind {
+            /// Needs a `goto` unless `break` goes there.
+            Plain,
+            /// One jump reaches it and it ends in returns.
+            Closed,
+            /// One jump reaches it and everything in it ends up at this block.
+            Detour(B),
+            /// A few statements and a return: repeated where it is used.
+            Small,
+        }
         for (h, inb, _) in bodies {
             // Targets of the edges that leave the loop, with how many edges each has.
             let mut targets: Vec<(B, u32)> = Vec::new();
@@ -716,25 +796,88 @@ impl<'a> S<'a> {
                     }
                 }
             }
-            // Ways out that only this loop reaches, by one jump, and that end in returns.
-            let lone = |s: &Self, t: B| {
-                s.closed[t as usize] && s.fwd_preds[t as usize] == 1 && inb[s.idom[t as usize] as usize] && !s.is_header[t as usize]
+            let kinds: Vec<Kind> = targets
+                .iter()
+                .map(|&(t, _)| {
+                    if self.small_exit(t) {
+                        return Kind::Small;
+                    }
+                    let lone = self.fwd_preds[t as usize] == 1 && inb[self.idom[t as usize] as usize] && !self.is_header[t as usize];
+                    match (lone, self.leads_to(t)) {
+                        (true, Some(None)) => Kind::Closed,
+                        // `break` at the end of it must mean this loop: the jump to
+                        // it may not come from a loop nested in this one.
+                        // And it must lead onward, not back: what ends by going to the
+                        // header of a loop around this one is the tail of that loop's
+                        // body (`i++` of an outer `for`), and belongs behind this loop.
+                        (true, Some(Some(x)))
+                            if !inb[x as usize] && !self.dominates(x, t) && self.loop_of[self.idom[t as usize] as usize] == *h =>
+                        {
+                            Kind::Detour(x)
+                        }
+                        _ => Kind::Plain,
+                    }
+                })
+                .collect();
+            // A detour of a block or two is written at its jump wherever it leads:
+            // `x = 0; goto out;` reads better there than behind the loop.
+            let brief = |s: &Self, t: B, kind: Kind| matches!(kind, Kind::Detour(_)) && s.subtree[t as usize] <= 3;
+            let dominated = |s: &Self, t: B| s.exits[*h as usize].contains(&t);
+            // Every place a `break` could usefully go to, with the jumps it would serve:
+            // (all of them, those straight to it). The others take a detour first.
+            let mut votes: Vec<(B, u32, u32)> = Vec::new();
+            let mut vote = |x: B, count: u32, direct: u32| match votes.iter_mut().find(|(t, _, _)| *t == x) {
+                Some((_, c, d)) => {
+                    *c += count;
+                    *d += direct;
+                }
+                None => votes.push((x, count, direct)),
             };
-            // 0: needs a goto unless it is the follow; 1: can be written at its jump;
-            // 2: small enough to repeat.
-            let class = |s: &Self, t: B| if s.small_exit(t) { 2 } else if lone(s, t) { 1 } else { 0 };
-            let best = targets.iter().copied().min_by_key(|&(t, count)| {
-                let c = class(self, t);
-                let size = self.subtree[t as usize];
-                // Among the ones that need a goto: the most jumps, then the earliest.
-                // Among the lone ones: the largest stays outside the loop.
-                let within = if c == 1 { u32::MAX - size } else { u32::MAX - count };
-                (c, within, self.order[t as usize])
+            for (&(t, count), kind) in targets.iter().zip(&kinds) {
+                match kind {
+                    Kind::Plain => vote(t, count, count),
+                    Kind::Detour(x) if !self.small_exit(*x) => vote(*x, count, 0),
+                    _ => {}
+                }
+            }
+            // With `break` going to `f`, is there code that stays behind the loop in the
+            // text without being what `break` reaches? Then `f` is not what follows the
+            // loop and needs a jump spelled out there: one more than its votes say.
+            let stranded = |s: &Self, f: B| {
+                !dominated(s, f)
+                    && targets.iter().zip(&kinds).any(|(&(t, _), &kind)| match kind {
+                        Kind::Plain => t != f && dominated(s, t),
+                        Kind::Detour(x) => x != f && !brief(s, t, kind),
+                        _ => false,
+                    })
+            };
+            let best = votes.iter().copied().min_by_key(|&(t, count, direct)| {
+                let worth = count.saturating_sub(stranded(self, t) as u32);
+                (u32::MAX - worth, u32::MAX - direct, self.order[t as usize])
             });
-            let follow = best.map(|(t, _)| t);
+            let follow = match best {
+                Some((t, _, _)) => Some(t),
+                // Nothing needs a goto. Of the ones that end in returns the largest
+                // stays outside the loop; failing those, the small one most used.
+                None => targets
+                    .iter()
+                    .zip(&kinds)
+                    .filter(|(_, k)| !matches!(k, Kind::Detour(_)))
+                    .min_by_key(|(&(t, count), k)| match k {
+                        Kind::Closed => (0, u32::MAX - self.subtree[t as usize], self.order[t as usize]),
+                        _ => (1, u32::MAX - count, self.order[t as usize]),
+                    })
+                    .map(|(&(t, _), _)| t)
+                    .or_else(|| targets.first().map(|&(t, _)| t)),
+            };
             self.follow[*h as usize] = follow;
-            for (t, _) in targets {
-                if Some(t) != follow && lone(self, t) && !self.small_exit(t) {
+            for (&(t, _), &kind) in targets.iter().zip(&kinds) {
+                let inside = match kind {
+                    Kind::Closed => Some(t) != follow,
+                    Kind::Detour(x) => Some(x) == follow || brief(self, t, kind),
+                    _ => false,
+                };
+                if inside {
                     self.exit_inline[t as usize] = true;
                 }
             }
@@ -785,9 +928,9 @@ impl<'a> S<'a> {
             Edge::Inline => self.tree(t, cx, false),
             Edge::InlineExit => {
                 // Written inside the loop, but it is code of the region around the loop:
-                // what it dominates is found there. Nothing in it jumps to the loop's
-                // `break` or `continue` targets or falls out of its end, because it is
-                // closed.
+                // what it dominates is found there. It cannot come back into the loop,
+                // and where it leaves what it dominates it goes to the loop's follow,
+                // which from in here is a `break`.
                 let ecx = Cx {
                     region: self.region_of(t),
                     ..*cx
@@ -806,7 +949,7 @@ impl<'a> S<'a> {
             }
             Edge::Goto => {
                 let why = self.goto_reason(src, t, cx);
-                GOTO_REASONS.with(|r| *r.borrow_mut().entry(why).or_insert(0) += 1);
+                self.reasons.push(why);
                 self.referenced[t as usize] = true;
                 if !self.emitted[t as usize] && self.inlineable(src, t, cx) {
                     // Depth limit hit: the block is emitted later at top level.
@@ -896,10 +1039,11 @@ impl<'a> S<'a> {
                 let follow = self.follow[b as usize];
                 // A small one that is not the follow is repeated at every jump to it
                 // and never stands behind the loop.
+                let plain = self.knobs.plain_follow;
                 let mut e: Vec<B> = self.exits[b as usize]
                     .iter()
                     .copied()
-                    .filter(|&c| !self.exit_inline[c as usize] && (Some(c) == follow || !self.small_exit(c)))
+                    .filter(|&c| plain || (!self.exit_inline[c as usize] && (Some(c) == follow || !self.small_exit(c))))
                     .collect();
                 e.sort_by_key(|&c| (Some(c) != follow, self.order[c as usize]));
                 e
@@ -920,7 +1064,7 @@ impl<'a> S<'a> {
                 // `break` goes to the loop's follow. When that is not what comes after
                 // the loop in the text (it is a merge point further out, the end of a
                 // switch arm, ...), the jump to it is spelled out behind the loop.
-                let brk = self.follow[b as usize];
+                let brk = if self.knobs.plain_follow { inner_next } else { self.follow[b as usize] };
                 let after_loop = |s: &mut Self, out: &mut Vec<Node>| {
                     if let Some(f) = brk {
                         if Some(f) == inner_next {
@@ -1148,22 +1292,86 @@ fn continue_to_goto(nodes: &mut [Node], label: B) {
     }
 }
 
-pub(crate) fn structure(
-    mut blocks: Vec<LBlock>,
-    switches: &HashMap<u64, SwitchInfo>,
-) -> Structured {
+fn count_gotos(nodes: &[Node]) -> usize {
+    nodes
+        .iter()
+        .map(|n| match &n.s {
+            Stmt::Goto(_) | Stmt::IndJump(_) => 1,
+            Stmt::If(_, a, b) => count_gotos(a) + count_gotos(b),
+            Stmt::Loop(b) | Stmt::While(_, b) | Stmt::DoWhile(b, _) | Stmt::For(_, _, _, b) => count_gotos(b),
+            Stmt::DoStep(b, steps, _) => count_gotos(b) + count_gotos(steps),
+            Stmt::Switch(_, arms) => arms.iter().map(|a| count_gotos(&a.body)).sum(),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Turn the lowered control-flow graph into structured statements.
+///
+/// Each of the steps that reshape the graph first helps most functions and hurts a few,
+/// and which it is shows only in the result. So the usual settings are tried first, and
+/// if they leave `goto`s, so are a few others; the result with the fewest `goto`s is
+/// kept, the earlier one on a tie. Structuring is a small part of decompiling a
+/// function, and most functions need one attempt.
+pub(crate) fn structure(blocks: Vec<LBlock>, switches: &HashMap<u64, SwitchInfo>) -> Structured {
+    /// Graphs larger than this get one attempt.
+    const MAX_BLOCKS_FOR_RETRY: usize = 6000;
+    let usual = Knobs {
+        fold: false,
+        bridges: true,
+        merge_tests: true,
+        plain_follow: false,
+    };
+    let others = [
+        Knobs { fold: true, ..usual },
+        Knobs { bridges: false, ..usual },
+        Knobs { fold: true, bridges: false, ..usual },
+        Knobs { plain_follow: true, ..usual },
+        Knobs { fold: true, plain_follow: true, ..usual },
+        Knobs { merge_tests: false, ..usual },
+    ];
+    let mut best = if blocks.len() > MAX_BLOCKS_FOR_RETRY {
+        structure_with(blocks, switches, usual)
+    } else {
+        let mut best = structure_with(blocks.clone(), switches, usual);
+        let mut fewest = count_gotos(&best.body);
+        for knobs in others {
+            if fewest == 0 {
+                break;
+            }
+            let other = structure_with(blocks.clone(), switches, knobs);
+            let gotos = count_gotos(&other.body);
+            if gotos < fewest {
+                fewest = gotos;
+                best = other;
+            }
+        }
+        best
+    };
+    let reasons = std::mem::take(&mut best.reasons);
+    GOTO_REASONS.with(|r| {
+        let mut r = r.borrow_mut();
+        for why in reasons {
+            *r.entry(why).or_insert(0) += 1;
+        }
+    });
+    best
+}
+
+fn structure_with(mut blocks: Vec<LBlock>, switches: &HashMap<u64, SwitchInfo>, knobs: Knobs) -> Structured {
     if blocks.is_empty() {
         return Structured {
             body: Vec::new(),
             depth_limited: false,
+            reasons: Vec::new(),
         };
     }
-    let mut entry = simplify_cfg(&mut blocks, switches);
+    let mut entry = simplify_cfg(&mut blocks, switches, knobs);
     for _ in 0..4 {
-        if !split_bridges(&mut blocks, entry) {
+        if !knobs.bridges || !split_bridges(&mut blocks, entry) {
             break;
         }
-        entry = simplify_cfg(&mut blocks, switches);
+        entry = simplify_cfg(&mut blocks, switches, knobs);
     }
     let n = blocks.len();
     let succs: Vec<Vec<B>> = blocks.iter().map(|b| b.succs()).collect();
@@ -1334,33 +1542,23 @@ pub(crate) fn structure(
         fwd_preds,
         exits,
         follow: vec![None; n],
-        closed: vec![true; n],
         exit_inline: vec![false; n],
         emitted: vec![false; n],
         referenced: vec![false; n],
         depth: 0,
         depth_limited: false,
         pending: Vec::new(),
+        knobs,
+        reasons: Vec::new(),
     };
-    // A block is closed when no edge from what it dominates leads out of that: every
-    // edge x -> y opens the dominators of x that do not dominate y.
-    for &x in &rpo {
-        for &y in &s.succs[x as usize].clone() {
-            let mut a = x;
-            for _ in 0..n {
-                if s.dominates(a, y) {
-                    break;
-                }
-                s.closed[a as usize] = false;
-                let up = s.idom[a as usize];
-                if up == NOB || up == a {
-                    break;
-                }
-                a = up;
-            }
+    if knobs.plain_follow {
+        // The first way out the loop dominates, in layout order.
+        for (h, _, _) in &bodies {
+            s.follow[*h as usize] = s.exits[*h as usize].iter().copied().min_by_key(|&e| s.order[e as usize]);
         }
+    } else {
+        s.choose_follows(&rpo, &bodies);
     }
-    s.choose_follows(&rpo, &bodies);
     let top = Cx {
         next: None,
         brk: None,
@@ -1403,5 +1601,133 @@ pub(crate) fn structure(
     Structured {
         body,
         depth_limited,
+        reasons: std::mem::take(&mut s.reasons),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn var(v: u32) -> Expr {
+        Expr {
+            op: Op::Var(v),
+            ty: Ty::I64,
+            args: Vec::new(),
+            src: NOV,
+        }
+    }
+    fn test(op: Op, a: Expr, b: Expr) -> Expr {
+        Expr {
+            op,
+            ty: Ty::I1,
+            args: vec![a, b],
+            src: NOV,
+        }
+    }
+    fn set(v: u32, value: u64) -> Node {
+        Node::new(Stmt::Assign(v, Expr::cst(value, Ty::I64)), Vec::new())
+    }
+    fn block(stmts: Vec<Node>, term: LTerm) -> LBlock {
+        LBlock {
+            start: 0,
+            stmts,
+            term,
+            term_addr: 0,
+            term_addrs: Vec::new(),
+        }
+    }
+    /// Too many statements to be repeated wherever they are needed.
+    fn work(base: u32) -> Vec<Node> {
+        (0..5).map(|i| set(base + i, i as u64)).collect()
+    }
+    const USUAL: Knobs = Knobs {
+        fold: false,
+        bridges: true,
+        merge_tests: true,
+        plain_follow: false,
+    };
+    fn mentions_assignment(nodes: &[Node]) -> bool {
+        fn in_expr(e: &Expr) -> bool {
+            matches!(e.op, Op::SetVar(_)) || e.args.iter().any(in_expr)
+        }
+        nodes.iter().any(|n| match &n.s {
+            Stmt::If(c, a, b) => in_expr(c) || mentions_assignment(a) || mentions_assignment(b),
+            _ => false,
+        })
+    }
+    fn has_break(nodes: &[Node]) -> bool {
+        nodes.iter().any(|n| match &n.s {
+            Stmt::Break => true,
+            Stmt::If(_, a, b) => has_break(a) || has_break(b),
+            Stmt::Loop(b) | Stmt::While(_, b) | Stmt::DoWhile(b, _) => has_break(b),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn an_assignment_in_front_of_a_second_test_goes_into_the_condition() {
+        // if (a != 0) { x = 7; if (x == b) goto join; }  other work;  join: ...
+        // As nested ifs the jump to `join` skips the other work: a goto. As
+        // `if (a == 0 || (x = 7) != b) { other work }` it does not.
+        let blocks = vec![
+            block(Vec::new(), LTerm::Cond(test(Op::Ne, var(0), Expr::cst(0, Ty::I64)), 1, 2)),
+            block(vec![set(1, 7)], LTerm::Cond(test(Op::Eq, var(1), var(2)), 3, 2)),
+            block(work(10), LTerm::Jump(3)),
+            block(work(20), LTerm::Ret(Some(var(1)))),
+        ];
+        let switches = HashMap::new();
+        assert!(count_gotos(&structure_with(blocks.clone(), &switches, USUAL).body) > 0);
+        let folded = structure(blocks, &switches);
+        assert_eq!(count_gotos(&folded.body), 0, "{:?}", folded.body);
+        assert!(mentions_assignment(&folded.body), "{:?}", folded.body);
+    }
+
+    #[test]
+    fn what_a_loop_does_on_its_way_out_is_written_in_the_loop() {
+        // loop { i = 1; if (i < n) { if (e == 4) continue; goto after; } found = 0; goto after; }
+        // `found = 0` is on one of the two ways to `after`. Behind the loop it would be
+        // where `break` goes and the other way out would have to jump over it.
+        let blocks = vec![
+            block(Vec::new(), LTerm::Jump(1)),
+            block(vec![set(1, 1)], LTerm::Cond(test(Op::Slt, var(1), var(2)), 2, 3)),
+            block(Vec::new(), LTerm::Cond(test(Op::Eq, var(3), Expr::cst(4, Ty::I64)), 1, 4)),
+            block(vec![set(4, 0)], LTerm::Jump(4)),
+            block(work(10), LTerm::Ret(Some(var(4)))),
+        ];
+        let switches = HashMap::new();
+        let plain = Knobs { plain_follow: true, ..USUAL };
+        assert!(count_gotos(&structure_with(blocks.clone(), &switches, plain).body) > 0);
+        let st = structure_with(blocks, &switches, USUAL);
+        assert_eq!(count_gotos(&st.body), 0, "{:?}", st.body);
+        assert!(has_break(&st.body), "{:?}", st.body);
+    }
+
+    #[test]
+    fn a_test_the_compiler_copied_is_one_test_again() {
+        // if (a) { x = 1; if (c) goto yes; goto no; }  if (c) goto yes; goto no;
+        let c = || test(Op::Ne, var(5), Expr::cst(0, Ty::I64));
+        let blocks = vec![
+            block(Vec::new(), LTerm::Cond(test(Op::Ne, var(0), Expr::cst(0, Ty::I64)), 1, 2)),
+            block(vec![set(1, 1)], LTerm::Cond(c(), 3, 4)),
+            block(Vec::new(), LTerm::Cond(c(), 3, 4)),
+            block(work(10), LTerm::Ret(Some(var(10)))),
+            block(work(20), LTerm::Ret(Some(var(20)))),
+        ];
+        let switches = HashMap::new();
+        let apart = Knobs { merge_tests: false, ..USUAL };
+        assert!(count_gotos(&structure_with(blocks.clone(), &switches, apart).body) > 0);
+        let st = structure_with(blocks, &switches, USUAL);
+        assert_eq!(count_gotos(&st.body), 0, "{:?}", st.body);
+    }
+
+    #[test]
+    fn the_setting_with_the_fewest_gotos_is_kept() {
+        // Nothing to improve: the usual settings are what comes back.
+        let blocks = vec![block(work(0), LTerm::Ret(None))];
+        let st = structure(blocks, &HashMap::new());
+        assert_eq!(count_gotos(&st.body), 0);
+        assert_eq!(st.body.iter().filter(|n| matches!(n.s, Stmt::Assign(..))).count(), 5, "{:?}", st.body);
+        assert!(matches!(st.body.last().map(|n| &n.s), Some(Stmt::Return(None))), "{:?}", st.body);
     }
 }

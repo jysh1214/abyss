@@ -261,6 +261,12 @@ pub enum Op {
     LAnd,
     LOr,
     LNot,
+    /// `v = e` as an expression: assigns the variable and has the assigned value.
+    SetVar(u32),
+    /// `e1, e2, ..., en`: evaluated in order, the value is that of the last. With
+    /// `Set` this puts the statements in front of a test into the test:
+    /// `a || (v = f(x), v == 0)`.
+    Seq,
 }
 
 impl Op {
