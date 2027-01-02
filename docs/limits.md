@@ -56,10 +56,12 @@ tool at the moment they matter; they are collected here so they can be read in a
   pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
   running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.
 - Cross-building for x86-64 from a RISC-V host is not supported.
-- The disassembler and decompiler know RV64GC (I, M, A, F, D, C, Zicsr, Zifencei). A
-  program built for more than that, such as the vector or bit-manipulation extensions of
-  the RVA22 and RVA23 profiles, still gets indexed, run and profiled, but those
-  instructions appear as raw words in the disassembly and as `__asm` in pseudo-C.
+- The disassembler and decompiler know RV64GC (I, M, A, F, D, C, Zicsr, Zifencei) and
+  the vector extension V. A program built for more than that, such as the
+  bit-manipulation extensions (Zba, Zbb, Zbs), Zicond or Zcb of the RVA22 and RVA23
+  profiles, still gets indexed, run and profiled, but those instructions appear as raw
+  words in the disassembly and as `__asm` in pseudo-C, and pseudo-C does not follow the
+  code behind such an instruction: it shows what other jumps reach.
 
 ## Profiles
 
@@ -103,9 +105,29 @@ tool at the moment they matter; they are collected here so they can be read in a
 - Whether a function can return is judged from its code, cautiously. A function that
   never returns but contains a return instruction it never reaches is taken to return,
   and code after a call to it is shown as if it ran.
-- x87, AVX-512 and other instructions it has no semantics for appear as `__asm("...")`.
-  Packed SSE/AVX operations appear as named operations whose data flow is right but
-  whose meaning is not modelled.
+- Vector code reads as operations named after the instruction: `vpcmpeqb_256(a, b)` on
+  x86-64 (SSE, AVX, AVX-512), `vadd_vv(a, b, vl)` on RISC-V. Which values go in and
+  where the result goes is exact; what the operation computes is in its name and not
+  modelled. Scalar floating point, x87 included (`long double`), is arithmetic.
+  - x86-64: a masked operation has `_mask` or `_maskz` after its name and the mask as
+    an argument, in the order of the Intel intrinsics. A 128-bit instruction of plain
+    SSE keeps the upper part of a ymm register; in a function that also uses ymm or zmm
+    registers it is shown as if it cleared it, as the AVX forms do.
+  - x86-64: gather and scatter, instructions with a rounding mode of their own, `std`,
+    and a few x87 instructions (BCD, `fsave`) are `__asm("...")`. x87 arithmetic is
+    shown without the precision the control word selects. That a function returns a
+    `long double` is seen when it computes one; when it only passes on what another
+    function returned, debug information has to say so.
+  - RISC-V: the element type is not tracked. It is in the name of the `vsetvli` that
+    set it (`vsetvli_e8_m1_ta_ma(n)`), and the operations take the `vl` that returned.
+    `_keep` after a name means the type setting keeps part of the destination (`tu`,
+    `mu`): the first argument is the destination as it was. An instruction on a
+    register group (LMUL above 1) is shown as working on the group's first register; a
+    warning says so when the function also names another register of such a group.
+- Any other instruction without semantics here appears as `__asm("...")` with the
+  registers it reads and writes, and a warning. Over the binaries the decompiler is
+  measured on (2.0 million instructions; docs/internals.md, "Measuring the
+  decompiler") that is 2 instructions.
 - A condition can contain an assignment (`if (p && (c = *p) != 0)`): the statements
   between two tests of a compound condition are written inside it when that is the
   only way to avoid a `goto`.

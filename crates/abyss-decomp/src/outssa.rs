@@ -512,6 +512,11 @@ pub(crate) fn lower(f: &mut Func, hint: &mut Vec<u32>) -> Lowered {
             });
             var_of[v as usize] = id;
             var_members[id as usize].push(v);
+            // A vector variable is as wide as the widest value kept in it.
+            let t = f.insts[v as usize].ty;
+            if t.is_vec() && var_ty[id as usize].is_vec() && t.bits() > var_ty[id as usize].bits() {
+                var_ty[id as usize] = t;
+            }
         }
     }
     for m in &var_members {
@@ -904,7 +909,7 @@ pub(crate) fn lower(f: &mut Func, hint: &mut Vec<u32>) -> Lowered {
                 cases,
                 default,
             } => LTerm::Switch(bld.expr(*idx, &mut taddrs), cases.clone(), *default),
-            Term::Ret(a, _) => LTerm::Ret(if *a == NOV {
+            Term::Ret(a, _, _) => LTerm::Ret(if *a == NOV {
                 None
             } else {
                 Some(bld.expr(*a, &mut taddrs))

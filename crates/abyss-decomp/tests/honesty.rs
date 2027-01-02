@@ -122,14 +122,14 @@ fn tail_call_through_pointer_is_an_indirect_call() {
 
 #[test]
 fn unlifted_instruction_is_shown_as_asm_with_its_registers() {
-    // mov eax, edi; cpuid; mov eax, ebx; ret
-    let d = dec(Arch::X86_64, &[0x89, 0xf8, 0x0f, 0xa2, 0x89, 0xd8, 0xc3]);
+    // mov ecx, edi; rdmsr; mov eax, edx; ret
+    let d = dec(Arch::X86_64, &[0x89, 0xf9, 0x0f, 0x32, 0x89, 0xd0, 0xc3]);
     assert_eq!(d.stats.unlifted, 1);
-    assert!(d.text.contains("__asm(\"cpuid\""), "{}", d.text);
-    // cpuid reads eax (set from the argument) and the result read afterwards is the
+    assert!(d.text.contains("__asm(\"rdmsr\""), "{}", d.text);
+    // rdmsr reads ecx (set from the argument) and the result read afterwards is the
     // register it wrote, not a stale value.
-    assert!(d.text.contains("rax = "), "{}", d.text);
-    assert!(d.text.contains("= rbx;"), "{}", d.text);
+    assert!(d.text.contains("rcx = "), "{}", d.text);
+    assert!(d.text.contains("= rdx;"), "{}", d.text);
     assert!(warns(&d, "__asm"), "{:?}", d.warnings);
 }
 
@@ -147,13 +147,13 @@ fn dynamic_stack_adjustment_is_reported() {
 
 #[test]
 fn invalid_bytes_inside_a_function() {
-    // nop; (bad); ret  and a vector instruction on RISC-V
+    // nop; (bad); ret  and an instruction of a custom extension on RISC-V
     let d = dec(Arch::X86_64, &[0x90, 0x06, 0xc3]);
     assert!(d.text.contains("__asm(\".byte 0x06\")"), "{}", d.text);
     assert!(!d.warnings.is_empty());
-    let d = dec(Arch::Riscv64, &[0x57, 0x70, 0x00, 0x0d, 0x82, 0x80]);
+    let d = dec(Arch::Riscv64, &[0x0b, 0x00, 0x00, 0x00, 0x82, 0x80]);
     assert!(
-        d.text.contains("__asm(\".byte 0x57, 0x70, 0x00, 0x0d\")"),
+        d.text.contains("__asm(\".byte 0x0b, 0x00, 0x00, 0x00\")"),
         "{}",
         d.text
     );

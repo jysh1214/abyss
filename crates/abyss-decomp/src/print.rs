@@ -127,11 +127,24 @@ fn mty(bits: u32, signed: bool) -> &'static str {
     }
 }
 
+/// `1.5`, `-2.0f`, `1e-5`: a number, not a name like `NAN`.
+fn is_float_literal(s: &str) -> bool {
+    let t = s.strip_prefix('-').unwrap_or(s);
+    let t = t.strip_suffix('f').unwrap_or(t);
+    t.starts_with(|c: char| c.is_ascii_digit())
+        && t.contains(['.', 'e'])
+        && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '-' | '+'))
+}
+
 fn ty_name(ty: Ty, signed: bool) -> &'static str {
     match ty {
         Ty::F32 => "float",
         Ty::F64 => "double",
+        Ty::F80 => "long double",
         Ty::Vec => "__m128",
+        Ty::V256 => "__m256",
+        Ty::V512 => "__m512",
+        Ty::VScal => "__vec",
         Ty::Flags => "__flags",
         Ty::Void => "void",
         t => mty(t.bits(), signed),
@@ -284,9 +297,7 @@ impl<'a> Pr<'a> {
                     if let Some(k) = abi.int_args.iter().position(|&r| r == l) {
                         v.name = format!("arg{k}");
                         v.kind = VarKind::Param(nparams + k);
-                    } else if l >= LOC_FREG
-                        && l < LOC_FLAGS
-                        && abi.fp_args.contains(&(l - LOC_FREG))
+                    } else if is_freg(l) && abi.fp_args.contains(&(l - LOC_FREG))
                     {
                         let k = abi
                             .fp_args
@@ -1488,8 +1499,8 @@ impl<'a> Pr<'a> {
             Op::Const(c) => {
                 if fl {
                     P::new(self.float_lit(c, e.ty), 16, w, true)
-                } else if e.ty == Ty::Vec {
-                    P::new("__zero()".into(), 16, 128, true)
+                } else if e.ty.is_vec() {
+                    P::new("__zero()".into(), 16, w, true)
                 } else {
                     self.int_lit(c, e.ty, false)
                 }
@@ -1717,7 +1728,15 @@ impl<'a> Pr<'a> {
                     _ => ("/", 13),
                 };
                 let a = self.ex(&e.args[0]);
+                // `a + -b` is `a - b`, bit for bit.
+                if e.op == Op::FAdd && e.args[1].op == Op::FNeg && e.args[1].args.len() == 1 {
+                    let b = self.ex(&e.args[1].args[0]);
+                    return P::new(format!("{} - {}", a.paren(12), b.paren(13)), 12, w, true);
+                }
                 let b = self.ex(&e.args[1]);
+                if e.op == Op::FAdd && is_float_literal(&b.s) && b.s.starts_with('-') {
+                    return P::new(format!("{} - {}", a.paren(12), &b.s[1..]), 12, w, true);
+                }
                 P::new(
                     format!("{} {sym} {}", a.paren(prec), b.paren(prec + 1)),
                     prec,
@@ -1733,8 +1752,10 @@ impl<'a> Pr<'a> {
                 let a = self.ex(&e.args[0]);
                 let name = match (e.op, e.ty) {
                     (Op::FAbs, Ty::F32) => "fabsf",
+                    (Op::FAbs, Ty::F80) => "fabsl",
                     (Op::FAbs, _) => "fabs",
                     (_, Ty::F32) => "sqrtf",
+                    (_, Ty::F80) => "sqrtl",
                     _ => "sqrt",
                 };
                 P::new(format!("{name}({})", a.s), 16, w, true)
@@ -1786,6 +1807,11 @@ impl<'a> Pr<'a> {
             }
             Op::FConv => {
                 let a = self.ex(&e.args[0]);
+                // A float constant widened to `long double` is that constant.
+                if e.ty == Ty::F80 && is_float_literal(&a.s) {
+                    let digits = a.s.strip_suffix('f').unwrap_or(&a.s);
+                    return P::new(format!("{digits}L"), 16, w, true);
+                }
                 P::new(
                     format!("({}){}", ty_name(e.ty, true), a.paren(15)),
                     15,
@@ -1809,10 +1835,16 @@ impl<'a> Pr<'a> {
             }
             Op::VecTo => {
                 let a = self.ex(&e.args[0]);
+                let grows = e.args[0].ty.bits() < w;
                 let name = match e.ty {
                     Ty::F64 => "__f64",
                     Ty::F32 => "__f32",
                     Ty::I64 => "__i64",
+                    // Part of a wider register, or a narrower one with the rest clear.
+                    Ty::Vec => "__low128",
+                    Ty::V256 if grows => "__zext256",
+                    Ty::V256 => "__low256",
+                    Ty::V512 => "__zext512",
                     _ => "__i32",
                 };
                 P::new(format!("{name}({})", a.s), 16, w, true)

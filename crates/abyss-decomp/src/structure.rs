@@ -159,8 +159,26 @@ fn merge_repeated_tests(blocks: &mut [LBlock], entry: B, reach: &[bool]) -> bool
         }
         if let Some((y, k)) = found {
             let keep = blocks[x].stmts.len() - k;
+            // The instructions of the copy are shown by the lines of the original
+            // from now on.
+            let dropped: Vec<Vec<u64>> =
+                blocks[x].stmts[keep..].iter().map(|n| n.addrs.clone()).collect();
+            let test = std::mem::take(&mut blocks[x].term_addrs);
             blocks[x].stmts.truncate(keep);
             blocks[x].term = LTerm::Jump(y);
+            let original = &mut blocks[y as usize];
+            for (node, addrs) in original.stmts.iter_mut().zip(dropped) {
+                for a in addrs {
+                    if !node.addrs.contains(&a) {
+                        node.addrs.push(a);
+                    }
+                }
+            }
+            for a in test {
+                if !original.term_addrs.contains(&a) {
+                    original.term_addrs.push(a);
+                }
+            }
             settled[x] = true;
             settled[y as usize] = true;
             changed = true;
@@ -213,7 +231,7 @@ fn simplify_cfg(blocks: &mut [LBlock], switches: &HashMap<u64, SwitchInfo>, knob
                 if a == b {
                     let t = *a;
                     if c.has_call() {
-                        let e = c.clone();
+                        let e = c.clone().effects_only();
                         let addrs = blocks[x].term_addrs.clone();
                         blocks[x].stmts.push(Node::new(Stmt::Eval(e), addrs));
                     }
@@ -1211,7 +1229,7 @@ impl<'a> S<'a> {
                         let e = self.branch(b, f, cx);
                         if a.is_empty() && e.is_empty() {
                             if c.has_call() {
-                                out.push(Node::new(Stmt::Eval(c), taddrs));
+                                out.push(Node::new(Stmt::Eval(c.effects_only()), taddrs));
                             }
                         } else {
                             out.push(Node::new(Stmt::If(c, a, e), taddrs));

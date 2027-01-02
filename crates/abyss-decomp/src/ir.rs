@@ -19,8 +19,15 @@ pub enum Ty {
     I64,
     F32,
     F64,
+    /// x87 extended precision (`long double` on x86-64; ten bytes in memory).
+    F80,
     /// Opaque content of a vector/float register (or a 16-byte memory operand).
     Vec,
+    /// The same, 256 and 512 bits wide (ymm / zmm).
+    V256,
+    V512,
+    /// Content of a RISC-V vector register: as long as the machine's vectors are.
+    VScal,
     /// x86 condition codes as left by one instruction.
     Flags,
 }
@@ -34,7 +41,10 @@ impl Ty {
             Ty::I16 => 16,
             Ty::I32 | Ty::F32 => 32,
             Ty::I64 | Ty::F64 => 64,
-            Ty::Vec => 128,
+            Ty::F80 => 80,
+            Ty::Vec | Ty::VScal => 128,
+            Ty::V256 => 256,
+            Ty::V512 => 512,
         }
     }
     pub fn bytes(self) -> u64 {
@@ -42,6 +52,17 @@ impl Ty {
             Ty::I1 => 1,
             _ => (self.bits() / 8) as u64,
         }
+    }
+    /// The vector type `bits` wide.
+    pub fn vec(bits: u32) -> Ty {
+        match bits {
+            512 => Ty::V512,
+            256 => Ty::V256,
+            _ => Ty::Vec,
+        }
+    }
+    pub fn is_vec(self) -> bool {
+        matches!(self, Ty::Vec | Ty::V256 | Ty::V512 | Ty::VScal)
     }
     pub fn int(bits: u32) -> Ty {
         match bits {
@@ -77,15 +98,32 @@ pub fn sext(v: u64, bits: u32) -> i64 {
 }
 
 // Dense location ids.
-/// Integer registers: 0..32 (x86 uses 0..16 in iced order, plus 16 = fs base, 17 = gs base).
+/// Integer registers: 0..32 (x86 uses 0..16 in iced order, plus 16 = fs base, 17 = gs
+/// base, 18..26 = the mask registers k0..k7).
 pub const LOC_FREG: u32 = 32;
+/// Further registers, 32 of them. x86: the x87 stack st(0)..st(7) as it stands at each
+/// instruction, then the x87 status word. RISC-V: the vector registers v0..v31.
+pub const LOC_XREG: u32 = 64;
+/// RISC-V `vl`, the number of elements vector instructions work on.
+pub const LOC_VL: u32 = 96;
 /// x86 flags.
-pub const LOC_FLAGS: u32 = 64;
+pub const LOC_FLAGS: u32 = 97;
 /// First stack slot location; index into `Func::slots` is `loc - LOC_SLOT`.
-pub const LOC_SLOT: u32 = 65;
+pub const LOC_SLOT: u32 = 98;
 
 pub const X86_FS: u32 = 16;
 pub const X86_GS: u32 = 17;
+/// k0; k1..k7 follow.
+pub const X86_K0: u32 = 18;
+/// st(0); st(1)..st(7) follow.
+pub const X86_ST0: u32 = LOC_XREG;
+/// The x87 status word (condition codes C0..C3 of the last comparison).
+pub const X86_FSW: u32 = LOC_XREG + 8;
+
+/// A vector or scalar floating-point register of either architecture (xmm, f).
+pub fn is_freg(loc: u32) -> bool {
+    (LOC_FREG..LOC_XREG).contains(&loc)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FlagKind {
@@ -104,6 +142,11 @@ pub enum FlagKind {
     /// inc/dec: like Add/Sub with 1 but CF is not defined by this instruction.
     Inc,
     Dec,
+    /// ZF = `a`, CF = `b`, both conditions (I1); SF = OF = 0. What the tests that
+    /// compare whole registers leave: kortest, ktest, ptest, xtest.
+    ZfCf,
+    /// The same, but nothing is known about the other flags.
+    ZfCfOnly,
     /// Flags we do not model (mul overflow and friends); operands kept for printing.
     Other,
 }
@@ -360,8 +403,9 @@ pub enum Term {
         cases: Vec<(u64, B)>,
         default: Option<B>,
     },
-    /// Return; candidates for the integer and float return values (NOV when none).
-    Ret(V, V),
+    /// Return; candidates for the integer, float and x87 return values (NOV when
+    /// none). After return analysis only the first is set: the value returned.
+    Ret(V, V, V),
     /// Jump through a computed address we could not resolve.
     IndJump(V),
     /// Execution does not continue (trap, call to a noreturn function, bad target).
@@ -453,6 +497,10 @@ pub struct Func {
     pub hints: Vec<(V, u32, u64, u8)>,
     /// Declared parameters bound to ABI registers at entry: (param index, location).
     pub param_home: Vec<(u16, u32)>,
+    /// The code is RISC-V: decides what the locations from `LOC_XREG` on hold.
+    pub riscv: bool,
+    /// Width in bits of the widest x86 vector register the function names.
+    pub vec_bits: u32,
     /// Reverse post-order of reachable blocks, and each block's index in it.
     pub rpo: Vec<B>,
     pub idom: Vec<B>,
@@ -550,8 +598,18 @@ impl Func {
     pub fn loc_ty(&self, loc: u32) -> Ty {
         if loc < LOC_FREG {
             Ty::I64
-        } else if loc < LOC_FLAGS {
+        } else if loc < LOC_XREG {
             Ty::Vec
+        } else if loc < LOC_VL {
+            if self.riscv {
+                Ty::VScal
+            } else if loc < X86_FSW {
+                Ty::F80
+            } else {
+                Ty::I16
+            }
+        } else if loc == LOC_VL {
+            Ty::I64
         } else if loc == LOC_FLAGS {
             Ty::Flags
         } else {
@@ -585,9 +643,10 @@ impl Func {
             match &mut term {
                 Term::Cond(c, _, _) => *c = self.res(*c),
                 Term::Switch { idx, .. } => *idx = self.res(*idx),
-                Term::Ret(a, b) => {
+                Term::Ret(a, b, c) => {
                     *a = self.res(*a);
                     *b = self.res(*b);
+                    *c = self.res(*c);
                 }
                 Term::IndJump(t) => *t = self.res(*t),
                 _ => {}
@@ -601,7 +660,11 @@ impl Func {
         match &self.blocks[b as usize].term {
             Term::Cond(c, _, _) => vec![*c],
             Term::Switch { idx, .. } => vec![*idx],
-            Term::Ret(a, bv) => [*a, *bv].iter().copied().filter(|v| *v != NOV).collect(),
+            Term::Ret(a, bv, c) => [*a, *bv, *c]
+                .iter()
+                .copied()
+                .filter(|v| *v != NOV)
+                .collect(),
             Term::IndJump(t) => vec![*t],
             _ => Vec::new(),
         }

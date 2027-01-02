@@ -4,10 +4,38 @@
 use crate::dis::Dec;
 use crate::ir::*;
 use crate::lift::Lifter;
+use crate::lift_x86_vec::{kreg, lift_sse, vreg};
 use crate::InsnKind;
-use iced_x86::{ConditionCode, Instruction, Mnemonic, OpAccess, OpKind, Register};
+use iced_x86::{ConditionCode, CpuidFeature, Instruction, Mnemonic, OpAccess, OpKind, Register};
 
-fn gpr(r: Register) -> Option<(u32, u32, bool)> {
+/// What a function's instructions say about the registers it needs modelled:
+/// (mask registers, the x87 stack, widest vector register in bits).
+pub(crate) fn scan(ins: &Instruction) -> (bool, bool, u32) {
+    let mut k = ins.op_mask() != Register::None;
+    let mut bits = 0;
+    for i in 0..ins.op_count() {
+        if ins.op_kind(i) == OpKind::Register {
+            let r = ins.op_register(i);
+            k |= r.is_k();
+            if let Some((_, b)) = vreg(r) {
+                bits = bits.max(b);
+            }
+        }
+    }
+    (k, is_x87(ins), bits)
+}
+
+pub(crate) fn is_x87(ins: &Instruction) -> bool {
+    ins.mnemonic() == Mnemonic::Wait
+        || ins.cpuid_features().iter().any(|f| {
+            matches!(
+                f,
+                CpuidFeature::FPU | CpuidFeature::FPU287 | CpuidFeature::FPU387
+            )
+        })
+}
+
+pub(crate) fn gpr(r: Register) -> Option<(u32, u32, bool)> {
     if !r.is_gpr() {
         return None;
     }
@@ -95,7 +123,7 @@ fn is_cmovcc(m: Mnemonic) -> bool {
     )
 }
 
-fn is_imm(k: OpKind) -> bool {
+pub(crate) fn is_imm(k: OpKind) -> bool {
     matches!(
         k,
         OpKind::Immediate8
@@ -110,7 +138,7 @@ fn is_imm(k: OpKind) -> bool {
 }
 
 impl<'a> Lifter<'a> {
-    fn x_ea(&mut self, ins: &Instruction) -> Option<V> {
+    pub(crate) fn x_ea(&mut self, ins: &Instruction) -> Option<V> {
         if ins.is_ip_rel_memory_operand() {
             return Some(self.emit(Op::Addr(ins.ip_rel_memory_address()), Ty::I64, &[]));
         }
@@ -120,17 +148,23 @@ impl<'a> Lifter<'a> {
         let disp = ins.memory_displacement64();
         let seg = ins.segment_prefix();
         let mut acc: Option<V> = None;
+        // With the address-size prefix the sum is cut to 32 bits.
+        let mut addr32 = false;
         if base != Register::None {
             let (l, bits, _) = gpr(base)?;
-            if bits != 64 {
-                return None;
+            match bits {
+                64 => {}
+                32 => addr32 = true,
+                _ => return None,
             }
             acc = Some(self.get(l));
         }
         if index != Register::None {
             let (l, bits, _) = gpr(index)?;
-            if bits != 64 {
-                return None;
+            match bits {
+                64 => {}
+                32 => addr32 = true,
+                _ => return None,
             }
             let mut iv = self.get(l);
             if scale != 1 {
@@ -143,10 +177,16 @@ impl<'a> Lifter<'a> {
             });
         }
         let segmented = matches!(seg, Register::FS | Register::GS);
+        let disp = if addr32 {
+            disp as u32 as i32 as i64 as u64
+        } else {
+            disp
+        };
         let mut v = match acc {
             Some(a) => {
                 if disp != 0 {
                     let d = if base == Register::None
+                        && !addr32
                         && !segmented
                         && disp >= 0x10000
                         && (disp as i64) > 0
@@ -168,6 +208,10 @@ impl<'a> Lifter<'a> {
                 }
             }
         };
+        if addr32 {
+            let t = self.emit(Op::Trunc, Ty::I32, &[v]);
+            v = self.emit(Op::Zext, Ty::I64, &[t]);
+        }
         if segmented {
             let sb = self.get(if seg == Register::FS { X86_FS } else { X86_GS });
             v = self.bin(Op::Add, sb, v);
@@ -175,7 +219,7 @@ impl<'a> Lifter<'a> {
         Some(v)
     }
 
-    fn x_op_ty(&self, ins: &Instruction, i: u32) -> Option<Ty> {
+    pub(crate) fn x_op_ty(&self, ins: &Instruction, i: u32) -> Option<Ty> {
         match ins.op_kind(i) {
             OpKind::Register => gpr(ins.op_register(i)).map(|(_, b, _)| Ty::int(b)),
             OpKind::Memory => match ins.memory_size().size() {
@@ -189,7 +233,7 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    fn x_rd_reg(&mut self, r: Register) -> Option<V> {
+    pub(crate) fn x_rd_reg(&mut self, r: Register) -> Option<V> {
         let (loc, bits, hi) = gpr(r)?;
         let mut v = self.get(loc);
         if hi {
@@ -199,7 +243,7 @@ impl<'a> Lifter<'a> {
         Some(self.zx(v, Ty::int(bits)))
     }
 
-    fn x_rd(&mut self, ins: &Instruction, i: u32, ty: Ty) -> Option<V> {
+    pub(crate) fn x_rd(&mut self, ins: &Instruction, i: u32, ty: Ty) -> Option<V> {
         let k = ins.op_kind(i);
         match k {
             OpKind::Register => {
@@ -218,7 +262,7 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    fn x_wr_reg(&mut self, r: Register, v: V) -> Option<()> {
+    pub(crate) fn x_wr_reg(&mut self, r: Register, v: V) -> Option<()> {
         let (loc, bits, hi) = gpr(r)?;
         let v = self.zx(v, Ty::int(bits));
         match bits {
@@ -246,7 +290,7 @@ impl<'a> Lifter<'a> {
         Some(())
     }
 
-    fn x_wr(&mut self, ins: &Instruction, i: u32, v: V) -> Option<()> {
+    pub(crate) fn x_wr(&mut self, ins: &Instruction, i: u32, v: V) -> Option<()> {
         match ins.op_kind(i) {
             OpKind::Register => self.x_wr_reg(ins.op_register(i), v),
             OpKind::Memory => {
@@ -258,22 +302,22 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    fn x_flags(&mut self, kind: FlagKind, a: V, b: V) {
+    pub(crate) fn x_flags(&mut self, kind: FlagKind, a: V, b: V) {
         let fl = self.emit(Op::Flags(kind), Ty::Flags, &[a, b]);
         self.set(LOC_FLAGS, fl);
     }
-    fn x_flags1(&mut self, kind: FlagKind, a: V) {
+    pub(crate) fn x_flags1(&mut self, kind: FlagKind, a: V) {
         let fl = self.emit(Op::Flags(kind), Ty::Flags, &[a]);
         self.set(LOC_FLAGS, fl);
     }
 
-    fn x_cond(&mut self, cc: Cc) -> V {
+    pub(crate) fn x_cond(&mut self, cc: Cc) -> V {
         let fl = self.get(LOC_FLAGS);
         self.emit(Op::Cond(cc), Ty::I1, &[fl])
     }
 
     /// Scalar float read of operand `i` (xmm register or memory).
-    fn x_rd_f(&mut self, ins: &Instruction, i: u32, fty: Ty) -> Option<V> {
+    pub(crate) fn x_rd_f(&mut self, ins: &Instruction, i: u32, fty: Ty) -> Option<V> {
         match ins.op_kind(i) {
             OpKind::Register => {
                 let loc = xmm(ins.op_register(i))?;
@@ -288,7 +332,7 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    fn x_wr_x(&mut self, r: Register, scalar: V) -> Option<()> {
+    pub(crate) fn x_wr_x(&mut self, r: Register, scalar: V) -> Option<()> {
         let loc = xmm(r)?;
         let v = self.emit(Op::VecFrom, Ty::Vec, &[scalar]);
         self.set(loc, v);
@@ -296,7 +340,7 @@ impl<'a> Lifter<'a> {
     }
 
     /// 16 bytes of constant data behind a rip-relative / absolute memory operand.
-    fn x_const_mem(&mut self, ins: &Instruction) -> Option<[u8; 16]> {
+    pub(crate) fn x_const_mem(&mut self, ins: &Instruction) -> Option<[u8; 16]> {
         let addr = if ins.is_ip_rel_memory_operand() {
             ins.ip_rel_memory_address()
         } else if ins.memory_base() == Register::None && ins.memory_index() == Register::None {
@@ -498,7 +542,8 @@ pub(crate) fn lift_insn(l: &mut Lifter, ins: &Instruction, d: &Dec) -> Option<Op
         M::Div | M::Idiv => {
             let ty = l.x_op_ty(ins, 0)?;
             if ty != Ty::I64 && ty != Ty::I32 {
-                return None;
+                x_narrow_div(l, ins, ty, m == M::Idiv)?;
+                return Some(None);
             }
             let s = l.x_rd(ins, 0, ty)?;
             let lo = l.x_rd_reg(if ty == Ty::I64 {
@@ -661,7 +706,9 @@ pub(crate) fn lift_insn(l: &mut Lifter, ins: &Instruction, d: &Dec) -> Option<Op
             l.x_wr(ins, 1, a)?;
         }
         M::Bt => {
-            if ins.op0_kind() != OpKind::Register {
+            // With a register for the bit number a memory operand is a bit string
+            // that may reach past the operand.
+            if ins.op0_kind() != OpKind::Register && !is_imm(ins.op1_kind()) {
                 return None;
             }
             let ty = l.x_op_ty(ins, 0)?;
@@ -854,6 +901,137 @@ pub(crate) fn lift_insn(l: &mut Lifter, ins: &Instruction, d: &Dec) -> Option<Op
         {
             return x_rep_string(l, ins);
         }
+        M::Cld => {
+            l.intrin_se("__cld", Ty::Void, &[]);
+        }
+        M::Cpuid => {
+            // Four results of one query; those nobody reads disappear.
+            let leaf = l.x_rd_reg(Register::EAX)?;
+            let sub = l.x_rd_reg(Register::ECX)?;
+            for (name, r) in [
+                ("__cpuid_eax", Register::EAX),
+                ("__cpuid_ebx", Register::EBX),
+                ("__cpuid_ecx", Register::ECX),
+                ("__cpuid_edx", Register::EDX),
+            ] {
+                let v = l.intrin(name, Ty::I32, &[leaf, sub]);
+                l.x_wr_reg(r, v)?;
+            }
+        }
+        M::Rdtsc | M::Rdtscp => {
+            let t = l.intrin_se("__rdtsc", Ty::I64, &[]);
+            x_set_edx_eax(l, t)?;
+            if m == M::Rdtscp {
+                let aux = l.intrin_se("__rdtscp_aux", Ty::I32, &[]);
+                l.x_wr_reg(Register::ECX, aux)?;
+            }
+        }
+        M::Xgetbv => {
+            let which = l.x_rd_reg(Register::ECX)?;
+            let t = l.intrin("_xgetbv", Ty::I64, &[which]);
+            x_set_edx_eax(l, t)?;
+        }
+        M::Xtest => {
+            // ZF is clear inside a transaction; the other flags are cleared.
+            let t = l.intrin_se("_xtest", Ty::I32, &[]);
+            let z = l.c(Ty::I32, 0);
+            let zf = l.cmp(Op::Eq, t, z);
+            let cf = l.c(Ty::I1, 0);
+            l.x_flags(FlagKind::ZfCf, zf, cf);
+        }
+        M::Xend => {
+            l.intrin_se("_xend", Ty::Void, &[]);
+        }
+        M::Xabort => {
+            let c = l.c(Ty::I32, ins.immediate(0) & 0xff);
+            l.intrin_se("_xabort", Ty::Void, &[c]);
+        }
+        M::Rdrand | M::Rdseed => {
+            let ty = l.x_op_ty(ins, 0)?;
+            let what = if m == M::Rdrand { "rdrand" } else { "rdseed" };
+            let v = l.intrin_se(&format!("_{what}{}", ty.bits()), ty, &[]);
+            l.x_wr(ins, 0, v)?;
+            // CF: a value was delivered. The other flags are cleared.
+            let ok = l.intrin(&format!("__{what}_ok"), Ty::I1, &[v]);
+            let zf = l.c(Ty::I1, 0);
+            l.x_flags(FlagKind::ZfCf, zf, ok);
+        }
+        // Shadow stack (CET).
+        M::Rdsspq | M::Rdsspd => {
+            // Leaves the register as it was where shadow stacks are off.
+            let r = ins.op0_register();
+            let old = l.x_rd_reg(r)?;
+            let ty = l.f.ty(old);
+            let name = if m == M::Rdsspq { "_rdsspq" } else { "_rdsspd" };
+            let v = l.intrin_se(name, ty, &[old]);
+            l.x_wr_reg(r, v)?;
+        }
+        M::Incsspq | M::Incsspd => {
+            let n = l.x_rd_reg(ins.op0_register())?;
+            let name = if m == M::Incsspq { "_incsspq" } else { "_incsspd" };
+            l.intrin_se(name, Ty::Void, &[n]);
+        }
+        M::Rstorssp => {
+            let a = l.x_ea(ins)?;
+            l.intrin_se("_rstorssp", Ty::Void, &[a]);
+            let c = l.emit(Op::Clobber(LOC_FLAGS), Ty::Flags, &[]);
+            l.set(LOC_FLAGS, c);
+        }
+        M::Saveprevssp => {
+            l.intrin_se("_saveprevssp", Ty::Void, &[]);
+        }
+        // Control and state registers.
+        M::Stmxcsr | M::Vstmxcsr => {
+            let a = l.x_ea(ins)?;
+            let v = l.intrin_se("_mm_getcsr", Ty::I32, &[]);
+            l.store(a, v);
+        }
+        M::Ldmxcsr | M::Vldmxcsr => {
+            let a = l.x_ea(ins)?;
+            let v = l.load(a, Ty::I32);
+            l.intrin_se("_mm_setcsr", Ty::Void, &[v]);
+        }
+        M::Rdpkru => {
+            let v = l.intrin_se("_rdpkru_u32", Ty::I32, &[]);
+            l.x_wr_reg(Register::EAX, v)?;
+            let z = l.c(Ty::I32, 0);
+            l.x_wr_reg(Register::EDX, z)?;
+        }
+        M::Wrpkru => {
+            let v = l.x_rd_reg(Register::EAX)?;
+            l.intrin_se("_wrpkru", Ty::Void, &[v]);
+        }
+        M::Fxsave | M::Fxsave64 | M::Fxrstor | M::Fxrstor64 => {
+            let a = l.x_ea(ins)?;
+            let name = format!("_{m:?}").to_lowercase();
+            l.intrin_se(&name, Ty::Void, &[a]);
+            if matches!(m, M::Fxrstor | M::Fxrstor64) {
+                x_forget_extended_state(l);
+            }
+        }
+        M::Xsave
+        | M::Xsave64
+        | M::Xsavec
+        | M::Xsavec64
+        | M::Xsaveopt
+        | M::Xsaveopt64
+        | M::Xrstor
+        | M::Xrstor64 => {
+            // Which state components: the mask in edx:eax.
+            let a = l.x_ea(ins)?;
+            let mask = x_edx_eax(l)?;
+            let name = format!("_{m:?}").to_lowercase();
+            l.intrin_se(&name, Ty::Void, &[a, mask]);
+            if matches!(m, M::Xrstor | M::Xrstor64) {
+                x_forget_extended_state(l);
+            }
+        }
+        M::Vzeroall => {
+            for loc in LOC_FREG..LOC_FREG + 16 {
+                let z = l.emit(Op::Const(0), Ty::vec(l.vec_bits), &[]);
+                l.set(loc, z);
+            }
+        }
         _ => {
             if let Some(cc) = cc_of(ins.condition_code()) {
                 if ins.is_jcc_short_or_near() {
@@ -875,6 +1053,9 @@ pub(crate) fn lift_insn(l: &mut Lifter, ins: &Instruction, d: &Dec) -> Option<Op
                     return Some(None);
                 }
                 return None;
+            }
+            if is_x87(ins) {
+                return crate::lift_x87::lift_x87(l, ins);
             }
             return lift_sse(l, ins);
         }
@@ -971,9 +1152,109 @@ fn x_widening_mul(l: &mut Lifter, ty: Ty, s: V, signed: bool) -> Option<()> {
             l.x_wr_reg(Register::EDX, hi)?;
             l.x_flags(FlagKind::Other, a, s);
         }
+        Ty::I16 => {
+            let a = l.x_rd_reg(Register::AX)?;
+            let (a32, s32) = if signed {
+                (l.sx(a, Ty::I32), l.sx(s, Ty::I32))
+            } else {
+                (l.zx(a, Ty::I32), l.zx(s, Ty::I32))
+            };
+            let p = l.bin(Op::Mul, a32, s32);
+            let lo = l.zx(p, Ty::I16);
+            let c = l.c(Ty::I32, 16);
+            let h = l.bin(Op::LShr, p, c);
+            let hi = l.zx(h, Ty::I16);
+            l.x_wr_reg(Register::AX, lo)?;
+            l.x_wr_reg(Register::DX, hi)?;
+            l.x_flags(FlagKind::Other, a, s);
+        }
+        Ty::I8 => {
+            // ax = al * operand
+            let a = l.x_rd_reg(Register::AL)?;
+            let (a16, s16) = if signed {
+                (l.sx(a, Ty::I16), l.sx(s, Ty::I16))
+            } else {
+                (l.zx(a, Ty::I16), l.zx(s, Ty::I16))
+            };
+            let p = l.bin(Op::Mul, a16, s16);
+            l.x_wr_reg(Register::AX, p)?;
+            l.x_flags(FlagKind::Other, a, s);
+        }
         _ => return None,
     }
     Some(())
+}
+
+/// `div` / `idiv` with a byte or word operand: the dividend (ax, or dx:ax) fits a
+/// plain division one size up.
+fn x_narrow_div(l: &mut Lifter, ins: &Instruction, ty: Ty, signed: bool) -> Option<()> {
+    let s = l.x_rd(ins, 0, ty)?;
+    let (wide, dividend) = if ty == Ty::I8 {
+        (Ty::I16, l.x_rd_reg(Register::AX)?)
+    } else {
+        let lo = l.x_rd_reg(Register::AX)?;
+        let hi = l.x_rd_reg(Register::DX)?;
+        let (lo, hi) = (l.zx(lo, Ty::I32), l.zx(hi, Ty::I32));
+        let c = l.c(Ty::I32, 16);
+        let sh = l.bin(Op::Shl, hi, c);
+        (Ty::I32, l.bin(Op::Or, sh, lo))
+    };
+    let sw = if signed { l.sx(s, wide) } else { l.zx(s, wide) };
+    let q = l.bin(if signed { Op::SDiv } else { Op::UDiv }, dividend, sw);
+    let r = l.bin(if signed { Op::SRem } else { Op::URem }, dividend, sw);
+    let (q, r) = (l.zx(q, ty), l.zx(r, ty));
+    if ty == Ty::I8 {
+        l.x_wr_reg(Register::AL, q)?;
+        l.x_wr_reg(Register::AH, r)?;
+    } else {
+        l.x_wr_reg(Register::AX, q)?;
+        l.x_wr_reg(Register::DX, r)?;
+    }
+    let c = l.emit(Op::Clobber(LOC_FLAGS), Ty::Flags, &[]);
+    l.set(LOC_FLAGS, c);
+    Some(())
+}
+
+/// edx:eax as one 64-bit value.
+fn x_edx_eax(l: &mut Lifter) -> Option<V> {
+    let lo = l.x_rd_reg(Register::EAX)?;
+    let hi = l.x_rd_reg(Register::EDX)?;
+    let (lo, hi) = (l.zx(lo, Ty::I64), l.zx(hi, Ty::I64));
+    let c = l.c(Ty::I64, 32);
+    let sh = l.bin(Op::Shl, hi, c);
+    Some(l.bin(Op::Or, sh, lo))
+}
+
+fn x_set_edx_eax(l: &mut Lifter, t: V) -> Option<()> {
+    let lo = l.zx(t, Ty::I32);
+    let c = l.c(Ty::I64, 32);
+    let h = l.bin(Op::LShr, t, c);
+    let hi = l.zx(h, Ty::I32);
+    l.x_wr_reg(Register::EAX, lo)?;
+    l.x_wr_reg(Register::EDX, hi)
+}
+
+/// After the processor's extended state was loaded from memory nothing is known about
+/// the vector, mask and x87 registers.
+fn x_forget_extended_state(l: &mut Lifter) {
+    let n = if l.vec_bits == 512 { 32 } else { 16 };
+    for loc in LOC_FREG..LOC_FREG + n {
+        let c = l.emit(Op::Clobber(loc), Ty::Vec, &[]);
+        l.set(loc, c);
+    }
+    if l.uses_k {
+        for loc in X86_K0..X86_K0 + 8 {
+            let c = l.emit(Op::Clobber(loc), Ty::I64, &[]);
+            l.set(loc, c);
+        }
+    }
+    if l.uses_x87 {
+        for loc in X86_ST0..=X86_FSW {
+            let ty = l.f.loc_ty(loc);
+            let c = l.emit(Op::Clobber(loc), ty, &[]);
+            l.set(loc, c);
+        }
+    }
 }
 
 /// `rep movs` / `rep stos` with 64-bit addressing, direction flag assumed clear.
@@ -1046,343 +1327,6 @@ fn x_syscall(l: &mut Lifter) {
     }
 }
 
-fn lift_sse(l: &mut Lifter, ins: &Instruction) -> Option<Option<V>> {
-    use Mnemonic as M;
-    let m = ins.mnemonic();
-    let r0 = if ins.op0_kind() == OpKind::Register {
-        ins.op0_register()
-    } else {
-        Register::None
-    };
-    let r1 = if ins.op_count() > 1 && ins.op1_kind() == OpKind::Register {
-        ins.op1_register()
-    } else {
-        Register::None
-    };
-    match m {
-        M::Movss | M::Movsd => {
-            let fty = if m == M::Movss { Ty::F32 } else { Ty::F64 };
-            if r0.is_xmm() {
-                let v = l.x_rd_f(ins, 1, fty)?;
-                l.x_wr_x(r0, v)?;
-            } else if ins.op0_kind() == OpKind::Memory && r1.is_xmm() {
-                let v = l.x_rd_f(ins, 1, fty)?;
-                let a = l.x_ea(ins)?;
-                l.store(a, v);
-            } else {
-                return None;
-            }
-        }
-        M::Movaps | M::Movups | M::Movapd | M::Movupd | M::Movdqa | M::Movdqu => {
-            if r0.is_xmm() && r1.is_xmm() {
-                let v = l.get(xmm(r1)?);
-                l.set(xmm(r0)?, v);
-            } else if r0.is_xmm() && ins.op1_kind() == OpKind::Memory {
-                let a = l.x_ea(ins)?;
-                let v = l.load(a, Ty::Vec);
-                l.set(xmm(r0)?, v);
-            } else if ins.op0_kind() == OpKind::Memory && r1.is_xmm() {
-                let v = l.get(xmm(r1)?);
-                let a = l.x_ea(ins)?;
-                l.store(a, v);
-            } else {
-                return None;
-            }
-        }
-        M::Movq | M::Movd => {
-            let ity = if m == M::Movq { Ty::I64 } else { Ty::I32 };
-            if r0.is_xmm() {
-                let v = if r1.is_xmm() {
-                    let s = l.get(xmm(r1)?);
-                    l.emit(Op::VecTo, ity, &[s])
-                } else if r1 != Register::None {
-                    let (_, bits, _) = gpr(r1)?;
-                    if bits != ity.bits() {
-                        return None;
-                    }
-                    l.x_rd_reg(r1)?
-                } else if ins.op1_kind() == OpKind::Memory {
-                    let a = l.x_ea(ins)?;
-                    l.load(a, ity)
-                } else {
-                    return None;
-                };
-                l.x_wr_x(r0, v)?;
-            } else if r1.is_xmm() {
-                let s = l.get(xmm(r1)?);
-                let v = l.emit(Op::VecTo, ity, &[s]);
-                if r0 != Register::None {
-                    let (_, bits, _) = gpr(r0)?;
-                    if bits != ity.bits() {
-                        return None;
-                    }
-                    l.x_wr_reg(r0, v)?;
-                } else if ins.op0_kind() == OpKind::Memory {
-                    let a = l.x_ea(ins)?;
-                    l.store(a, v);
-                } else {
-                    return None;
-                }
-            } else {
-                return None;
-            }
-        }
-        M::Addss | M::Subss | M::Mulss | M::Divss | M::Addsd | M::Subsd | M::Mulsd | M::Divsd => {
-            let fty = if matches!(m, M::Addss | M::Subss | M::Mulss | M::Divss) {
-                Ty::F32
-            } else {
-                Ty::F64
-            };
-            let a = l.x_rd_f(ins, 0, fty)?;
-            let b = l.x_rd_f(ins, 1, fty)?;
-            let op = match m {
-                M::Addss | M::Addsd => Op::FAdd,
-                M::Subss | M::Subsd => Op::FSub,
-                M::Mulss | M::Mulsd => Op::FMul,
-                _ => Op::FDiv,
-            };
-            let r = l.emit(op, fty, &[a, b]);
-            l.x_wr_x(r0, r)?;
-        }
-        M::Sqrtss | M::Sqrtsd => {
-            let fty = if m == M::Sqrtss { Ty::F32 } else { Ty::F64 };
-            let b = l.x_rd_f(ins, 1, fty)?;
-            let r = l.emit(Op::FSqrt, fty, &[b]);
-            l.x_wr_x(r0, r)?;
-        }
-        M::Minss | M::Minsd | M::Maxss | M::Maxsd => {
-            let fty = if matches!(m, M::Minss | M::Maxss) {
-                Ty::F32
-            } else {
-                Ty::F64
-            };
-            let a = l.x_rd_f(ins, 0, fty)?;
-            let b = l.x_rd_f(ins, 1, fty)?;
-            let c = if matches!(m, M::Minss | M::Minsd) {
-                l.emit(Op::FLt, Ty::I1, &[a, b])
-            } else {
-                l.emit(Op::FLt, Ty::I1, &[b, a])
-            };
-            let r = l.emit(Op::Select, fty, &[c, a, b]);
-            l.x_wr_x(r0, r)?;
-        }
-        M::Ucomiss | M::Ucomisd | M::Comiss | M::Comisd => {
-            let fty = if matches!(m, M::Ucomiss | M::Comiss) {
-                Ty::F32
-            } else {
-                Ty::F64
-            };
-            let a = l.x_rd_f(ins, 0, fty)?;
-            let b = l.x_rd_f(ins, 1, fty)?;
-            l.x_flags(FlagKind::FCmp, a, b);
-        }
-        M::Cvtsi2sd | M::Cvtsi2ss => {
-            let fty = if m == M::Cvtsi2ss { Ty::F32 } else { Ty::F64 };
-            let ity = l.x_op_ty(ins, 1)?;
-            if ity != Ty::I32 && ity != Ty::I64 {
-                return None;
-            }
-            let v = l.x_rd(ins, 1, ity)?;
-            let r = l.emit(Op::SToF, fty, &[v]);
-            l.x_wr_x(r0, r)?;
-        }
-        M::Cvttsd2si | M::Cvttss2si | M::Cvtsd2si | M::Cvtss2si => {
-            let fty = if matches!(m, M::Cvttss2si | M::Cvtss2si) {
-                Ty::F32
-            } else {
-                Ty::F64
-            };
-            let ity = l.x_op_ty(ins, 0)?;
-            let b = l.x_rd_f(ins, 1, fty)?;
-            let r = if matches!(m, M::Cvttsd2si | M::Cvttss2si) {
-                l.emit(Op::FToS, ity, &[b])
-            } else {
-                l.intrin(if ity == Ty::I64 { "llrint" } else { "lrint" }, ity, &[b])
-            };
-            l.x_wr_reg(r0, r)?;
-        }
-        M::Cvtss2sd | M::Cvtsd2ss => {
-            let (from, to) = if m == M::Cvtss2sd {
-                (Ty::F32, Ty::F64)
-            } else {
-                (Ty::F64, Ty::F32)
-            };
-            let b = l.x_rd_f(ins, 1, from)?;
-            let r = l.emit(Op::FConv, to, &[b]);
-            l.x_wr_x(r0, r)?;
-        }
-        M::Xorps | M::Xorpd | M::Pxor | M::Andps | M::Andpd | M::Pand => {
-            let is_xor = matches!(m, M::Xorps | M::Xorpd | M::Pxor);
-            if is_xor && r0.is_xmm() && r0 == r1 {
-                let z = l.emit(Op::Const(0), Ty::Vec, &[]);
-                l.set(xmm(r0)?, z);
-                return Some(None);
-            }
-            if !r0.is_xmm() || ins.op1_kind() != OpKind::Memory {
-                return None;
-            }
-            let k = l.x_const_mem(ins)?;
-            let lo64 = u64::from_le_bytes(k[..8].try_into().ok()?);
-            let lo32 = u32::from_le_bytes(k[..4].try_into().ok()?);
-            let (fty, op) = if is_xor {
-                if lo64 == 0x8000_0000_0000_0000 {
-                    (Ty::F64, Op::FNeg)
-                } else if lo32 == 0x8000_0000 {
-                    (Ty::F32, Op::FNeg)
-                } else {
-                    return None;
-                }
-            } else if lo64 == 0x7fff_ffff_ffff_ffff {
-                (Ty::F64, Op::FAbs)
-            } else if lo32 == 0x7fff_ffff {
-                (Ty::F32, Op::FAbs)
-            } else {
-                return None;
-            };
-            let a = l.x_rd_f(ins, 0, fty)?;
-            let r = l.emit(op, fty, &[a]);
-            l.x_wr_x(r0, r)?;
-        }
-        _ => return lift_vec_generic(l, ins),
-    }
-    Some(None)
-}
-
-/// Packed / vector instructions without scalar meaning here are kept as pure, named
-/// operations on whole register values (`pshufd(x, 0xe8)`): the data flow is exact even
-/// though the operation itself is opaque. Only instructions whose every register use
-/// is an explicit operand and that leave the flags alone qualify.
-fn lift_vec_generic(l: &mut Lifter, ins: &Instruction) -> Option<Option<V>> {
-    if ins.rflags_modified() != 0 || ins.rflags_read() != 0 {
-        return None;
-    }
-    let n = ins.op_count();
-    if n == 0 || n > 4 || ins.op0_kind() != OpKind::Register {
-        return None;
-    }
-    let vloc = |r: Register| -> Option<u32> {
-        if (r.is_xmm() || r.is_ymm()) && r.number() < 32 {
-            Some(LOC_FREG + r.number() as u32)
-        } else {
-            None
-        }
-    };
-    let mut explicit: Vec<u32> = Vec::new();
-    let mut has_vec = false;
-    let mut wide = false;
-    for i in 0..n {
-        match ins.op_kind(i) {
-            OpKind::Register => {
-                let r = ins.op_register(i);
-                if let Some(loc) = vloc(r) {
-                    has_vec = true;
-                    wide |= r.is_ymm();
-                    explicit.push(loc);
-                } else if let Some((loc, _, hi)) = gpr(r) {
-                    if hi {
-                        return None;
-                    }
-                    explicit.push(loc);
-                } else {
-                    return None;
-                }
-            }
-            OpKind::Memory => {
-                for r in [ins.memory_base(), ins.memory_index()] {
-                    if r == Register::None || r == Register::RIP {
-                        continue;
-                    }
-                    let (loc, bits, _) = gpr(r)?;
-                    if bits != 64 {
-                        return None;
-                    }
-                    explicit.push(loc);
-                }
-            }
-            k if is_imm(k) => {}
-            _ => return None,
-        }
-    }
-    if !has_vec {
-        return None;
-    }
-    let op0_read;
-    {
-        let info = l.x86info.info(ins);
-        for ur in info.used_registers() {
-            let r = ur.register();
-            let loc = if r.is_gpr() {
-                let n = r.full_register().number() as u32;
-                if n >= 16 {
-                    return None;
-                }
-                n
-            } else if r.is_xmm() || r.is_ymm() || r.is_zmm() {
-                LOC_FREG + r.number() as u32
-            } else if r == Register::RIP || r.is_segment_register() {
-                continue;
-            } else {
-                return None;
-            };
-            if !explicit.contains(&loc) {
-                return None;
-            }
-        }
-        op0_read = !matches!(
-            info.op0_access(),
-            OpAccess::Write | OpAccess::None | OpAccess::NoMemAccess
-        );
-    }
-    let mut args: Vec<V> = Vec::new();
-    for i in 0..n {
-        if i == 0 && !op0_read {
-            continue;
-        }
-        match ins.op_kind(i) {
-            OpKind::Register => {
-                let r = ins.op_register(i);
-                match vloc(r) {
-                    Some(loc) => args.push(l.get(loc)),
-                    None => args.push(l.x_rd_reg(r)?),
-                }
-            }
-            OpKind::Memory => {
-                let ty = match ins.memory_size().size() {
-                    16 => Ty::Vec,
-                    8 => Ty::I64,
-                    4 => Ty::I32,
-                    2 => Ty::I16,
-                    1 => Ty::I8,
-                    _ => return None,
-                };
-                let a = l.x_ea(ins)?;
-                args.push(l.load(a, ty));
-            }
-            _ => args.push(l.c(Ty::I32, ins.immediate(i) & 0xff)),
-        }
-    }
-    let mut name = format!("{:?}", ins.mnemonic()).to_lowercase();
-    if wide {
-        name.push_str("_256");
-    }
-    let r0 = ins.op0_register();
-    match vloc(r0) {
-        Some(loc) => {
-            let v = l.intrin(&name, Ty::Vec, &args);
-            l.set(loc, v);
-        }
-        None => {
-            let (_, bits, _) = gpr(r0)?;
-            if bits != 32 && bits != 64 {
-                return None;
-            }
-            let v = l.intrin(&name, Ty::int(bits), &args);
-            l.x_wr_reg(r0, v)?;
-        }
-    }
-    Some(None)
-}
-
 /// Generic fallback: keep the instruction as text, but wire the registers it reads and
 /// writes into the data flow so the surrounding code stays correct.
 pub(crate) fn lift_asm(l: &mut Lifter, ins: &Instruction, text: &str) {
@@ -1398,12 +1342,10 @@ pub(crate) fn lift_asm(l: &mut Lifter, ins: &Instruction, text: &str) {
                     continue;
                 }
                 (n, r.size() < 4)
-            } else if r.is_xmm() || r.is_ymm() || r.is_zmm() {
-                let n = r.number() as u32;
-                if n >= 32 {
-                    continue;
-                }
-                (LOC_FREG + n, false)
+            } else if let Some((loc, _)) = vreg(r) {
+                (loc, false)
+            } else if let Some(loc) = kreg(r) {
+                (loc, false)
             } else {
                 continue;
             };
@@ -1423,6 +1365,14 @@ pub(crate) fn lift_asm(l: &mut Lifter, ins: &Instruction, text: &str) {
     }
     if ins.rflags_read() != 0 {
         reads.push(LOC_FLAGS);
+    }
+    if is_x87(ins) {
+        // It may push, pop or rewrite any entry: everything on the x87 stack goes in
+        // and comes out.
+        for loc in X86_ST0..=X86_FSW {
+            reads.push(loc);
+            writes.push(loc);
+        }
     }
     let clobber = ins.rflags_modified() != 0;
     l.asm(text, &reads, &writes, clobber);

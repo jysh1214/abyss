@@ -391,6 +391,18 @@ impl<'a> Simp<'a> {
                 None
             }
             Op::Cond(cc) => self.cond(cc, a),
+            // The low part of a vector that is no wider than that.
+            Op::VecTo if ty.is_vec() && self.f.ty(a) == ty => Some(a),
+            Op::VecTo
+                if ty.is_vec()
+                    && self.f.op(a) == Op::VecTo
+                    && self.f.ty(a).is_vec()
+                    && self.f.ty(a).bits() >= ty.bits() =>
+            {
+                let x = self.f.arg(a, 0);
+                self.set(v, Op::VecTo, &[x]);
+                None
+            }
             Op::VecTo => match self.f.op(a) {
                 Op::VecFrom => {
                     let x = self.f.arg(a, 0);
@@ -753,6 +765,26 @@ impl<'a> Simp<'a> {
                         return None;
                     }
                 }
+                // ((hi << c) | lo) >> c, with lo narrower than c bits and hi narrow
+                // enough not to be cut by the shift: hi. (ah read back after al and ah
+                // were written.)
+                if op == Op::LShr && self.f.op(a) == Op::Or {
+                    let narrow = |s: &Self, x: V, max: u64| {
+                        s.f.op(x) == Op::Zext && (s.f.ty(s.f.arg(x, 0)).bits() as u64) <= max
+                    };
+                    let (x, y) = (self.f.arg(a, 0), self.f.arg(a, 1));
+                    for (lo, sh) in [(x, y), (y, x)] {
+                        if self.f.op(sh) == Op::Shl
+                            && self.is_int_const(self.f.arg(sh, 1)) == Some(c)
+                            && narrow(self, lo, c)
+                        {
+                            let hi = self.f.arg(sh, 0);
+                            if narrow(self, hi, bits as u64 - c) {
+                                return Some(hi);
+                            }
+                        }
+                    }
+                }
                 if op == Op::Shl && self.f.op(a) == Op::Shl {
                     if let Some(c1) = self.is_int_const(self.f.arg(a, 1)) {
                         if c1 + c < bits as u64 {
@@ -1018,7 +1050,70 @@ impl<'a> Simp<'a> {
                 let z = self.k(ty, 0);
                 Some(self.mk(if cc == Cc::B { Op::Ne } else { Op::Eq }, i1, &[m, z]))
             }
+            FlagKind::ZfCf | FlagKind::ZfCfOnly => {
+                // `a` is ZF and `b` is CF, as conditions.
+                let full = kind == FlagKind::ZfCf;
+                Some(match cc {
+                    Cc::E => a,
+                    Cc::Ne => self.mk(Op::Not, i1, &[a]),
+                    Cc::B => b,
+                    Cc::Ae => self.mk(Op::Not, i1, &[b]),
+                    Cc::Be => self.mk(Op::Or, i1, &[b, a]),
+                    Cc::A => {
+                        let o = self.mk(Op::Or, i1, &[b, a]);
+                        self.mk(Op::Not, i1, &[o])
+                    }
+                    // SF = OF = 0
+                    Cc::S | Cc::O | Cc::L if full => self.k(i1, 0),
+                    Cc::Ns | Cc::No | Cc::Ge if full => self.k(i1, 1),
+                    Cc::Le if full => a,
+                    Cc::G if full => self.mk(Op::Not, i1, &[a]),
+                    _ => return None,
+                })
+            }
             FlagKind::Other => None,
+        }
+    }
+}
+
+/// Vector registers are typed by what is in them. A phi and the entry value of a
+/// register start out 128 bits wide: give the entry values the width of the widest
+/// register the function names, and each phi the width of its widest input.
+pub(crate) fn widen_vectors(f: &mut Func) {
+    if f.vec_bits <= 128 {
+        return;
+    }
+    let wide = Ty::vec(f.vec_bits);
+    let mut phis: Vec<V> = Vec::new();
+    for b in &f.blocks {
+        for &v in &b.insts {
+            let i = &mut f.insts[v as usize];
+            match i.op {
+                Op::Init(l) if is_freg(l) && i.ty == Ty::Vec => i.ty = wide,
+                Op::Phi if i.ty == Ty::Vec => phis.push(v),
+                _ => {}
+            }
+        }
+    }
+    for _ in 0..8 {
+        let mut changed = false;
+        for &p in &phis {
+            let mut bits = f.ty(p).bits();
+            for &a in f.args(p) {
+                if a != NOV && a != p {
+                    let t = f.ty(f.res_ro(a));
+                    if t.is_vec() {
+                        bits = bits.max(t.bits());
+                    }
+                }
+            }
+            if bits > f.ty(p).bits() {
+                f.insts[p as usize].ty = Ty::vec(bits);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
 }
@@ -1254,7 +1349,7 @@ pub(crate) fn narrow(f: &mut Func, arg_locs: &[u32]) -> bool {
                 continue;
             }
             let pty = f.ty(p);
-            if !(pty == Ty::I64 || pty == Ty::I32 || pty == Ty::Vec) {
+            if !(pty == Ty::I64 || pty == Ty::I32 || pty.is_vec()) {
                 continue;
             }
             let args: Vec<V> = f.args(p).to_vec();
@@ -1389,7 +1484,7 @@ pub(crate) fn narrow(f: &mut Func, arg_locs: &[u32]) -> bool {
             }
             let vty = f.ty(v);
             let op = f.op(v);
-            if vty == Ty::Vec {
+            if vty.is_vec() {
                 // Float argument register read only as one scalar type.
                 let Op::Init(l) = op else { continue };
                 if !arg_locs.contains(&l) || users[v as usize].is_empty() {

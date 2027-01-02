@@ -189,7 +189,7 @@ impl<'a> Machine<'a> {
                     let ty = b.f.ty(m);
                     let v = if let Some(k) = abi.int_args.iter().position(|&r| r == l) {
                         ints.get(k).copied().unwrap_or(0xdead_0000 + k as u64)
-                    } else if l >= LOC_FREG && l < LOC_FLAGS {
+                    } else if is_freg(l) {
                         match abi.fp_args.iter().position(|&r| r == l - LOC_FREG) {
                             Some(k) => fps.get(k).copied().unwrap_or(0),
                             None => 0,
@@ -388,7 +388,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Op::Load => {
-                if ty == Ty::Vec {
+                if ty.is_vec() || ty == Ty::F80 {
                     return unsupported("vector load");
                 }
                 let a = arg!(0);
@@ -405,7 +405,7 @@ impl<'a> Machine<'a> {
                 let mut fps = Vec::new();
                 for a in &e.args[1..] {
                     let v = self.ev(b, a, fr)?;
-                    if a.ty.is_float() || a.ty == Ty::Vec {
+                    if a.ty.is_float() || a.ty.is_vec() {
                         fps.push(v);
                     } else {
                         // Narrow arguments travel extended the way the ABI says.
@@ -453,7 +453,7 @@ impl<'a> Machine<'a> {
                     fr.vars.insert(*v, x);
                 }
                 Stmt::Store(a, val) => {
-                    if val.ty == Ty::Vec {
+                    if val.ty.is_vec() || val.ty == Ty::F80 {
                         return unsupported("vector store");
                     }
                     let addr = self.ev(b, a, fr)?;

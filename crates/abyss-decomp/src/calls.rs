@@ -262,12 +262,30 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
             let kinds: Option<Vec<(Ty, bool)>> = sig
                 .params
                 .iter()
-                .map(|(_, t)| t.and_then(|t| scalar_of(types, t)))
+                .map(|(_, t)| {
+                    t.and_then(|t| {
+                        scalar_of(types, t).or_else(|| {
+                            (arch == Arch::X86_64 && crate::lift::is_x87_type(types, t))
+                                .then_some((Ty::F80, true))
+                        })
+                    })
+                })
                 .collect();
             if let Some(kinds) = kinds {
                 by_sig = true;
                 let mut nstack = 0i64;
                 for (ty, _) in kinds {
+                    if ty == Ty::F80 {
+                        // A `long double` goes in memory, sixteen bytes aligned.
+                        nstack += nstack & 1;
+                        let k = f.add(Op::Const((nstack * 8) as u64), Ty::I64, &[], addr);
+                        let a = f.add(Op::Add, Ty::I64, &[sp, k], addr);
+                        let l = f.add(Op::Load, ty, &[a], addr);
+                        pre.extend([k, a, l]);
+                        out.push(l);
+                        nstack += 2;
+                        continue;
+                    }
                     if ty.is_float() {
                         if nf < fps.len() {
                             let v = f.add(Op::VecTo, ty, &[fps[nf]], addr);
@@ -412,7 +430,7 @@ fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
         Op::Clobber(_) | Op::Undef | Op::Nop => 0,
         Op::Init(l) => {
             let int_arg = abi.int_args.contains(&l);
-            let fp_arg = l >= LOC_FREG && l < LOC_FLAGS && abi.fp_args.contains(&(l - LOC_FREG));
+            let fp_arg = is_freg(l) && abi.fp_args.contains(&(l - LOC_FREG));
             if (int_arg && l == abi.ret) || (fp_arg && l - LOC_FREG == abi.fret) {
                 1
             } else if int_arg || fp_arg {
@@ -455,7 +473,7 @@ fn is_ret_value(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> bool {
 fn rets_return(f: &Func, arch: Arch, rets: &[usize], float: bool) -> bool {
     let mut any = false;
     for &b in rets {
-        let Term::Ret(a, fv) = f.blocks[b].term else {
+        let Term::Ret(a, fv, _) = f.blocks[b].term else {
             return false;
         };
         match ret_quality(f, arch, if float { fv } else { a }, &mut Vec::new()) {
@@ -507,6 +525,33 @@ fn ext_width(f: &Func, v: V, t: &mut Option<Ty>, seen: &mut Vec<V>) -> bool {
     }
 }
 
+/// Every return leaves on top of the x87 stack a value the function computed there.
+fn x87_returned(f: &Func, rets: &[usize]) -> bool {
+    fn computed(f: &Func, v: V, seen: &mut Vec<V>) -> bool {
+        if v == NOV || f.ty(v) != Ty::F80 {
+            return false;
+        }
+        match f.op(v) {
+            Op::Init(_) | Op::Clobber(_) | Op::Undef | Op::Nop | Op::RetF | Op::AsmOut(_) => false,
+            Op::Phi => {
+                if seen.contains(&v) {
+                    return true;
+                }
+                if seen.len() > 32 {
+                    return false;
+                }
+                seen.push(v);
+                f.args(v).to_vec().iter().all(|&a| computed(f, a, seen))
+            }
+            _ => true,
+        }
+    }
+    rets.iter().all(|&b| match f.blocks[b].term {
+        Term::Ret(_, _, xv) => computed(f, xv, &mut Vec::new()),
+        _ => false,
+    })
+}
+
 /// Decide what the function returns and rewrite every `Ret` terminator accordingly.
 pub(crate) fn analyze_rets(
     f: &mut Func,
@@ -515,13 +560,14 @@ pub(crate) fn analyze_rets(
     info: Option<&FunctionInfo>,
 ) -> RetInfo {
     let rets: Vec<usize> = (0..f.blocks.len())
-        .filter(|&b| matches!(f.blocks[b].term, Term::Ret(_, _)))
+        .filter(|&b| matches!(f.blocks[b].term, Term::Ret(..)))
         .collect();
     let mut decided: Option<Option<Ty>> = None;
     if let Some(info) = info {
         if let Some(r) = info.ret {
             decided = Some(match types.get(types.resolve(r)) {
                 Type::Void => None,
+                _ if arch == Arch::X86_64 && crate::lift::is_x87_type(types, r) => Some(Ty::F80),
                 _ => Some(scalar_of(types, r).map(|x| x.0).unwrap_or(Ty::I64)),
             });
         }
@@ -531,6 +577,10 @@ pub(crate) fn analyze_rets(
         None => {
             if rets.is_empty() {
                 None
+            } else if x87_returned(f, &rets) {
+                // Compiled code leaves the x87 stack empty unless it returns a
+                // `long double` there.
+                Some(Ty::F80)
             } else {
                 let mut int_ok = rets_return(f, arch, &rets, false);
                 // Both registers hold something: the result is what was computed
@@ -546,7 +596,7 @@ pub(crate) fn analyze_rets(
                 if int_ok {
                     let (mut fl, mut il) = (0, 0);
                     for &b in &rets {
-                        if let Term::Ret(a, fv) = f.blocks[b].term {
+                        if let Term::Ret(a, fv, _) = f.blocks[b].term {
                             if float_like(f, fv) && is_ret_value(f, arch, fv, &mut Vec::new()) {
                                 // A phi sits at the top of its block, before any instruction.
                                 let when = |v: V| {
@@ -571,7 +621,7 @@ pub(crate) fn analyze_rets(
                     let mut t: Option<Ty> = None;
                     let mut same = true;
                     for &b in &rets {
-                        let Term::Ret(a, _) = f.blocks[b].term else {
+                        let Term::Ret(a, _, _) = f.blocks[b].term else {
                             continue;
                         };
                         if !ext_width(f, a, &mut t, &mut Vec::new()) {
@@ -590,7 +640,7 @@ pub(crate) fn analyze_rets(
                     if f_ok {
                         let mut t = Ty::F64;
                         for &b in &rets {
-                            if let Term::Ret(_, fv) = f.blocks[b].term {
+                            if let Term::Ret(_, fv, _) = f.blocks[b].term {
                                 if f.op(fv) == Op::VecFrom && f.ty(f.arg(fv, 0)) == Ty::F32 {
                                     t = Ty::F32;
                                 }
@@ -605,12 +655,13 @@ pub(crate) fn analyze_rets(
         }
     };
     for b in rets {
-        let Term::Ret(a, fv) = f.blocks[b].term else {
+        let Term::Ret(a, fv, xv) = f.blocks[b].term else {
             continue;
         };
         let addr = f.blocks[b].term_addr;
         let nv = match ty {
             None => NOV,
+            Some(Ty::F80) => xv,
             Some(t) if t.is_float() => {
                 if fv == NOV {
                     NOV
@@ -632,7 +683,7 @@ pub(crate) fn analyze_rets(
                 }
             }
         };
-        f.blocks[b].term = Term::Ret(nv, NOV);
+        f.blocks[b].term = Term::Ret(nv, NOV, NOV);
     }
     RetInfo { ty }
 }
@@ -657,12 +708,20 @@ pub(crate) fn fix_float_returns(f: &mut Func) {
         .iter()
         .flat_map(|b| b.insts.iter().copied())
         .collect();
+    let mut forwarded = false;
     for r in all {
         if f.op(r) != Op::RetF {
             continue;
         }
         let c = f.arg(r, 0);
         if f.op(c) != Op::Call || uses[c as usize] != 1 || uses[r as usize] == 0 {
+            continue;
+        }
+        if f.ty(r) == Ty::F80 {
+            // What the call left on the x87 stack is read: it returns `long double`.
+            f.insts[c as usize].ty = Ty::F80;
+            f.replace(r, c);
+            forwarded = true;
             continue;
         }
         let mut t = Ty::F64;
@@ -675,5 +734,8 @@ pub(crate) fn fix_float_returns(f: &mut Func) {
         }
         f.insts[c as usize].ty = t;
         f.insts[r as usize].op = Op::VecFrom;
+    }
+    if forwarded {
+        f.compact();
     }
 }

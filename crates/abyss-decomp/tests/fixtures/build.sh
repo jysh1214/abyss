@@ -6,6 +6,8 @@
 #                              whole-.text decoder test (not checked in)
 #   ./build.sh roundtrip <dir> compile the printed pseudo-C of every quality.c function
 #                              with clang and compare its results with a native build
+#   ./build.sh rvv             rvv.objdump: encodings of the RISC-V vector extension as
+#                              llvm-objdump prints them (needs only UP)
 #
 # Needs clang/llvm 23.1.0 and a RISC-V Linux sysroot:
 #   UP  the bin directory of the LLVM install (clang, llvm-objdump, ld.lld)
@@ -15,8 +17,24 @@
 # different compiler, re-check them.
 set -eu
 UP=${UP:?set UP to the bin directory of an LLVM 23.1 install}
-R=${R:?set R to a RISC-V GNU toolchain prefix}
 HERE=$(cd "$(dirname "$0")" && pwd)
+
+if [ "${1:-}" = rvv ]; then
+    # Every encoding rvv.py lists, assembled as raw words and disassembled again; the
+    # test compares our text with llvm-objdump's for the selection kept here. To check
+    # all of them, compare against the unfiltered list ($WORK/all.objdump).
+    WORK=$(mktemp -d)
+    python3 "$HERE/rvv.py" words > "$WORK/rvv.s"
+    "$UP/llvm-mc" -triple=riscv64 -mattr=+v,+f,+d -filetype=obj "$WORK/rvv.s" -o "$WORK/rvv.o"
+    "$UP/llvm-objdump" -d -M no-aliases --mattr=+v,+f,+d "$WORK/rvv.o" |
+        sed -n 's/^ *[0-9a-f]*:[ \t]*\([0-9a-f]*\)[ \t]*\(.*\)$/\1\t\2/p' |
+        sed -e 's/[ \t]*#.*$//' -e 's/[ \t]*$//' > "$WORK/all.objdump"
+    python3 "$HERE/rvv.py" pick < "$WORK/all.objdump" > "$HERE/rvv.objdump"
+    echo "$(wc -l < "$HERE/rvv.objdump") of $(wc -l < "$WORK/all.objdump") encodings kept in rvv.objdump; all of them in $WORK/all.objdump"
+    exit 0
+fi
+
+R=${R:?set R to a RISC-V GNU toolchain prefix}
 RV="--target=riscv64-unknown-linux-gnu --sysroot=$R/sysroot --gcc-toolchain=$R"
 SRC="$HERE/quality.c"
 # Keep the checked-in binaries free of the paths of the machine they were built on.

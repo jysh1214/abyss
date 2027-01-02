@@ -71,7 +71,7 @@ plugin/abyss_qemu.c       QEMU TCG plugin: instruction-count sampling with call 
 crates/abyss-db           schema, queries shared by CLI and TUI, project layout
 crates/abyss-elf          ELF, symbols, PLT, DWARF -> functions, variables, types, lines
 crates/abyss-index        binaries and fragments -> report rows
-crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GC)
+crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GCV)
 crates/abyss-gdb          GDB/MI driver, recorded runs, serving of long-running programs,
                           sanitizer report parser, sessions
 crates/abyss-prof         perf and QEMU profile import
@@ -286,6 +286,30 @@ What the structuring does before it emits code along the dominator tree
   few. A function that still has `goto`s is structured again with a step switched off
   or the last one switched on, and the result with the fewest `goto`s is kept. The
   assignments go into conditions only where that removes a `goto`.
+
+Instructions beyond integer and scalar float code (`lift_x86_vec.rs`, `lift_x87.rs`,
+`lift_rvv.rs`) are lifted by one rule: every register an instruction uses is a location
+of the IR, so data flow stays exact even where the operation is only a name.
+
+- **Vector registers hold values of their own width** (128, 256, 512 bits; on RISC-V as
+  long as the machine's). An operand that names less than what the register holds is
+  written as the low part (`__low128(v)`).
+- **Mask registers k0..k7 are integers.** `kmov`, `kortest` and the mask logic are
+  integer operations; a comparison into a mask register is a named operation with an
+  integer result.
+- **The x87 stack is eight locations for st(0)..st(7) as they stand at each
+  instruction.** A push or pop moves every entry one place; after copy propagation
+  what is left is the arithmetic. No stack depth has to be known, so code that
+  branches with values on the stack needs nothing special.
+- **RISC-V `vl` is a location.** `vsetvli` produces it and every vector operation takes
+  it. The type setting (`vtype`) is followed along the control flow only to know
+  whether an instruction keeps part of its destination.
+- **A test that only sets flags is two named conditions**, one for ZF and one for CF
+  (`ptest_zf(a, b)`), from which the branch behind it picks.
+
+The RISC-V vector decoder is checked against `llvm-objdump` on every encoding of the
+extension's opcodes that selects a different instruction or operand layout
+(`tests/fixtures/build.sh rvv`, 125,308 words; 2,971 of them are checked in).
 
 Before that, the control-flow graph ends a block at a call to a function that cannot
 return. Imported ones are known by name; for a function in the same file,

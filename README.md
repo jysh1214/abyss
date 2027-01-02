@@ -14,7 +14,7 @@ analyzer, a profiler, a disassembler and a decompiler:
 | Crashes and hangs with stack and locals | GDB | yes |
 | Values at chosen points of a run (probes) | GDB | yes |
 | Profiles | `perf` (native), a QEMU plugin (emulated RISC-V), or imported `perf script` text | yes |
-| Disassembly and pseudo-C | built-in, x86-64 and RV64GC | no |
+| Disassembly and pseudo-C | built-in, x86-64 and RV64GCV | no |
 
 Targets: x86-64 and riscv64 Linux programs.
 
@@ -63,7 +63,7 @@ plugin/abyss_qemu.c       QEMU TCG plugin: instruction-count sampling with call 
 crates/abyss-db           schema, queries shared by CLI and TUI, project layout
 crates/abyss-elf          ELF, symbols, PLT, DWARF -> functions, variables, types, lines
 crates/abyss-index        binaries and fragments -> report rows
-crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GC)
+crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GCV)
 crates/abyss-gdb          GDB/MI driver, recorded runs, sanitizer report parser, sessions
 crates/abyss-prof         perf and QEMU profile import
 crates/abyss-cli          the `abyss` command

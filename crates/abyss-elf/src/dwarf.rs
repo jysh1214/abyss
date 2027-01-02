@@ -619,6 +619,13 @@ fn decode_place(expr: gimli::Expression<Slice>, encoding: gimli::Encoding) -> Pl
         (Operation::Register { register }, Some(Operation::Piece { .. })) => Place::Reg(register.0),
         (Operation::RegisterOffset { register, offset, .. }, None) => Place::RegOffset(register.0, offset),
         (Operation::FrameOffset { offset }, None) => Place::FrameOffset(offset),
+        // One piece and nothing after it: a `long double`, whose value is ten of the
+        // sixteen bytes it takes.
+        (Operation::FrameOffset { offset }, Some(Operation::Piece { .. }))
+            if ops.next().ok().flatten().is_none() =>
+        {
+            Place::FrameOffset(offset)
+        }
         (Operation::Address { address }, None) => Place::Addr(address),
         (Operation::CallFrameCFA, None) => Place::CfaOffset(0),
         (Operation::CallFrameCFA, Some(Operation::PlusConstant { value })) => Place::CfaOffset(value as i64),

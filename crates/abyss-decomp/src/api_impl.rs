@@ -103,10 +103,12 @@ fn build_hints(
                 .and_then(|d| d.stack_var_at(slot.off, Some(at)).map(|x| (d, x)));
             match hit {
                 Some((d, (var, delta))) => {
+                    // A `long double` takes sixteen bytes, ten of which are the value.
+                    let size = if slot.ty == Ty::F80 { 16 } else { slot.size as u64 };
                     let whole = d
                         .stack
                         .iter()
-                        .any(|s| s.var == var && s.off == slot.off && s.size == slot.size as u64);
+                        .any(|s| s.var == var && s.off == slot.off && s.size == size);
                     if delta == 0 && whole {
                         hint[v as usize] = canon(var) as u32;
                     } else {

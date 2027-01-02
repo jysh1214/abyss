@@ -1,4 +1,5 @@
-//! RV64GC instruction decoder and formatter (I, M, A, F, D, C, Zicsr, Zifencei).
+//! RV64GCV instruction decoder and formatter (I, M, A, F, D, C, Zicsr, Zifencei; the
+//! vector extension V is described in [`crate::rvv`]).
 //!
 //! Anything outside those extensions decodes as [`Op::Invalid`] with the length the low
 //! bits announce (two bytes unless the low two bits are `11`, then four).
@@ -134,6 +135,9 @@ pub enum Op {
     Flt,
     Fle,
     Fclass,
+    /// An instruction of the vector extension; [`crate::rvv::decode`] of `raw` says
+    /// which.
+    Vector,
 }
 
 /// Which compressed encoding an instruction came from (for the objdump-style printer).
@@ -203,6 +207,13 @@ pub struct RvInsn {
     pub wide: bool,
     /// Raw instruction bits.
     pub raw: u32,
+}
+
+impl Op {
+    /// An instruction of the vector extension.
+    pub fn is_vector(self) -> bool {
+        self == Op::Vector
+    }
 }
 
 impl RvInsn {
@@ -297,6 +308,13 @@ fn decode32(w: u32) -> RvInsn {
     );
     let mut i = RvInsn::new(Op::Invalid, 4, w);
     let bad = i;
+    if crate::rvv::is_vector_word(w) {
+        if crate::rvv::decode(w).is_none() {
+            return bad;
+        }
+        i.op = Op::Vector;
+        return i;
+    }
     i.rd = rd;
     i.rs1 = rs1;
     i.rs2 = rs2;
@@ -1099,7 +1117,7 @@ fn base_mnemonic(i: &RvInsn) -> String {
         format!("{s}.{}{sfx}", if i.wide { "d" } else { "w" })
     };
     let s = match i.op {
-        Op::Invalid => "<unknown>",
+        Op::Invalid | Op::Vector => "<unknown>",
         Op::Lui => "lui",
         Op::Auipc => "auipc",
         Op::Jal => "jal",
@@ -1256,9 +1274,13 @@ fn base_operands(i: &RvInsn, addr: u64, st: Style) -> String {
         }
     };
     match i.op {
-        Op::Invalid | Op::Ecall | Op::Ebreak | Op::Unimp | Op::FenceI | Op::FenceTso => {
-            String::new()
-        }
+        Op::Invalid
+        | Op::Vector
+        | Op::Ecall
+        | Op::Ebreak
+        | Op::Unimp
+        | Op::FenceI
+        | Op::FenceTso => String::new(),
         Op::Lui | Op::Auipc => format!("{}, 0x{:x}", x(i.rd), ((i.imm >> 12) as u64) & 0xfffff),
         Op::Jal => format!("{}, {}", x(i.rd), tgt()),
         Op::Jalr => format!("{}, {}({})", x(i.rd), n.i(i.imm), x(i.rs1)),
@@ -1476,6 +1498,13 @@ fn format_alias(i: &RvInsn, addr: u64) -> String {
 }
 
 pub fn format(i: &RvInsn, addr: u64, style: Style) -> String {
+    if i.op == Op::Vector {
+        // One spelling: the vector instructions have no aliases here.
+        return match crate::rvv::decode(i.raw) {
+            Some(v) => crate::rvv::format(&v, style == Style::NoAlias),
+            None => "<unknown>".to_string(),
+        };
+    }
     match style {
         Style::Alias => format_alias(i, addr),
         Style::NoAlias => format_noalias(i, addr),

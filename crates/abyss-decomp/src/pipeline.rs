@@ -178,6 +178,7 @@ pub(crate) fn analyze(
         warnings.extend(lifted.warnings);
         crate::ssa::compute_dom(&mut f);
         crate::ssa::construct(&mut f, addr);
+        opt::widen_vectors(&mut f);
         // The entry stack pointer is the origin of all stack addresses.
         let sp_loc = abi(arch).sp;
         for i in 0..f.insts.len() {

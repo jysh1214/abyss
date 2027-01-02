@@ -93,7 +93,7 @@ fn clean_seq(nodes: Vec<Node>) -> Vec<Node> {
                 let mut c = c;
                 if a.is_empty() && b.is_empty() {
                     if c.has_call() {
-                        out.push(Node::new(Stmt::Eval(c), addrs));
+                        out.push(Node::new(Stmt::Eval(c.effects_only()), addrs));
                     }
                     continue;
                 }

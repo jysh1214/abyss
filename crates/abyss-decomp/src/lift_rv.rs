@@ -54,6 +54,7 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
     let fty = if i.wide { Ty::F64 } else { Ty::F32 };
     match i.op {
         R::Invalid => return None,
+        R::Vector => return crate::lift_rvv::lift_vector(l, i),
         R::Lui => {
             let v = l.c(Ty::I64, i.imm as u64);
             l.r_set(i.rd, v);
@@ -300,6 +301,11 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         R::Ebreak | R::Unimp => {
             l.intrin_se("__builtin_trap", Ty::Void, &[]);
         }
+        // Reading `vl`: what the last vsetvli (or a load that stopped early) set.
+        R::Csrrs if i.aux == 0xc20 && i.rs1 == 0 => {
+            let v = l.get(LOC_VL);
+            l.r_set(i.rd, v);
+        }
         R::Csrrw | R::Csrrs | R::Csrrc | R::Csrrwi | R::Csrrsi | R::Csrrci => {
             let csr = match i.aux {
                 1 => "fflags".to_string(),
@@ -308,6 +314,9 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
                 0xc00 => "cycle".to_string(),
                 0xc01 => "time".to_string(),
                 0xc02 => "instret".to_string(),
+                0xc20 => "vl".to_string(),
+                0xc21 => "vtype".to_string(),
+                0xc22 => "vlenb".to_string(),
                 n => format!("{n:#x}"),
             };
             let (kind, imm) = match i.op {

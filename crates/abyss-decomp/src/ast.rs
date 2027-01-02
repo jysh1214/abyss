@@ -61,6 +61,30 @@ impl Expr {
     pub fn has_call(&self) -> bool {
         matches!(self.op, Op::Call | Op::IntrinSE(_) | Op::SetVar(_)) || self.args.iter().any(|a| a.has_call())
     }
+    /// What is left of a condition whose outcome nobody needs: the part that does
+    /// something. Of `f() == 0` that is `f()`.
+    pub fn effects_only(self) -> Expr {
+        let test = matches!(
+            self.op,
+            Op::Eq
+                | Op::Ne
+                | Op::Slt
+                | Op::Sle
+                | Op::Ult
+                | Op::Ule
+                | Op::LNot
+                | Op::Not
+                | Op::Zext
+                | Op::Sext
+                | Op::Trunc
+        );
+        if test && self.args.iter().filter(|a| a.has_call()).count() == 1 {
+            let mut args = self.args;
+            let i = args.iter().position(|a| a.has_call()).unwrap_or(0);
+            return args.swap_remove(i).effects_only();
+        }
+        self
+    }
     /// Logical negation, pushing the `!` into comparisons where that is exact.
     pub fn negate(self) -> Expr {
         let ty = Ty::I1;

@@ -59,9 +59,9 @@ pub(crate) fn abi(arch: Arch) -> &'static Abi {
     }
 }
 
-pub(crate) const X86_REG_NAMES: [&str; 18] = [
+pub(crate) const X86_REG_NAMES: [&str; 26] = [
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
-    "r14", "r15", "fs_base", "gs_base",
+    "r14", "r15", "fs_base", "gs_base", "k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7",
 ];
 
 /// Human-readable name of a location (register name or stack slot).
@@ -75,11 +75,19 @@ pub(crate) fn loc_name(arch: Arch, f: &Func, loc: u32) -> String {
                 .to_string(),
             Arch::Riscv64 => crate::rv::XNAMES[(loc & 31) as usize].to_string(),
         }
-    } else if loc < LOC_FLAGS {
+    } else if loc < LOC_XREG {
         match arch {
             Arch::X86_64 => format!("xmm{}", loc - LOC_FREG),
             Arch::Riscv64 => crate::rv::FNAMES[((loc - LOC_FREG) & 31) as usize].to_string(),
         }
+    } else if loc < LOC_VL {
+        match arch {
+            Arch::X86_64 if loc < X86_FSW => format!("st{}", loc - X86_ST0),
+            Arch::X86_64 => "x87_status".to_string(),
+            Arch::Riscv64 => format!("v{}", loc - LOC_XREG),
+        }
+    } else if loc == LOC_VL {
+        "vl".to_string()
     } else if loc == LOC_FLAGS {
         "eflags".to_string()
     } else {
@@ -150,6 +158,11 @@ pub(crate) fn scalar_of(types: &TypeTable, id: TypeId) -> Option<(Ty, bool)> {
     }
 }
 
+/// `long double` as x86-64 has it: returned on the x87 stack, passed in memory.
+pub(crate) fn is_x87_type(types: &TypeTable, id: TypeId) -> bool {
+    matches!(types.get(types.resolve(id)), Type::Float { size: 16, .. })
+}
+
 pub(crate) const HINT_AFTER: u8 = 0;
 pub(crate) const HINT_BLOCK: u8 = 1;
 pub(crate) const HINT_ENTRY: u8 = 2;
@@ -176,6 +189,32 @@ pub(crate) struct Lifter<'a> {
     pub captured: HashMap<u64, V>,
     pub texter: Texter,
     pub x86info: iced_x86::InstructionInfoFactory,
+    /// The function touches the x86 mask registers / the x87 stack / RISC-V vector
+    /// registers: only then do calls clobber them and returns look at them.
+    pub uses_k: bool,
+    pub uses_x87: bool,
+    pub uses_rvv: bool,
+    /// Some RISC-V vector type setting in the function keeps elements of the
+    /// destination: every vector result then takes the destination as it was.
+    pub rvv_keep: bool,
+    /// The RISC-V vector type setting (`vtype`) in force at this instruction, where
+    /// every way here agrees on it.
+    pub rvv_type: Option<u16>,
+    /// Width in bits of the widest x86 vector register the function names (128 when
+    /// it names none wider than xmm).
+    pub vec_bits: u32,
+}
+
+impl<'a> Lifter<'a> {
+    /// Run `f`; when it gives up, take back what it emitted.
+    pub fn attempt<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let mark = self.f.blocks[self.cur as usize].insts.len();
+        let r = f(self);
+        if r.is_none() {
+            self.f.blocks[self.cur as usize].insts.truncate(mark);
+        }
+        r
+    }
 }
 
 impl<'a> Lifter<'a> {
@@ -250,6 +289,7 @@ impl<'a> Lifter<'a> {
     /// Emit a call (or tail call). Returns the call instruction.
     pub fn call(&mut self, target: V, taddr: Option<u64>, tail: bool) -> V {
         let abi = abi(self.arch);
+        self.rvv_type = None;
         let sp = self.get(abi.sp);
         let sig = taddr.and_then(|a| self.ctx.signature_at(a));
         let mut args = vec![target, sp];
@@ -274,6 +314,9 @@ impl<'a> Lifter<'a> {
                         if let Some((t, sg)) = scalar_of(self.types, r) {
                             ty = t;
                             ret_signed = sg;
+                            known_ret = true;
+                        } else if self.arch == Arch::X86_64 && is_x87_type(self.types, r) {
+                            ty = Ty::F80;
                             known_ret = true;
                         }
                     }
@@ -344,6 +387,36 @@ impl<'a> Lifter<'a> {
             let c = self.emit(Op::Clobber(LOC_FLAGS), Ty::Flags, &[]);
             self.set(LOC_FLAGS, c);
         }
+        if self.uses_k {
+            for loc in X86_K0..X86_K0 + 8 {
+                let c = self.emit(Op::Clobber(loc), Ty::I64, &[]);
+                self.set(loc, c);
+            }
+        }
+        if self.uses_x87 {
+            // The callee leaves the x87 stack empty, or with its `long double`
+            // result on top.
+            let top = if ty == Ty::F80 {
+                call
+            } else if !known_ret {
+                self.emit(Op::RetF, Ty::F80, &[call])
+            } else {
+                self.emit(Op::Clobber(X86_ST0), Ty::F80, &[])
+            };
+            self.set(X86_ST0, top);
+            for loc in X86_ST0 + 1..=X86_FSW {
+                let lty = self.f.loc_ty(loc);
+                let c = self.emit(Op::Clobber(loc), lty, &[]);
+                self.set(loc, c);
+            }
+        }
+        if self.uses_rvv {
+            for loc in LOC_XREG..=LOC_VL {
+                let lty = self.f.loc_ty(loc);
+                let c = self.emit(Op::Clobber(loc), lty, &[]);
+                self.set(loc, c);
+            }
+        }
         call
     }
 
@@ -351,7 +424,12 @@ impl<'a> Lifter<'a> {
         let abi = abi(self.arch);
         let a = self.get(abi.ret);
         let b = self.get(LOC_FREG + abi.fret);
-        Term::Ret(a, b)
+        let c = if self.uses_x87 {
+            self.get(X86_ST0)
+        } else {
+            NOV
+        };
+        Term::Ret(a, b, c)
     }
 
     /// Unlifted instruction with explicit register inputs / outputs.
@@ -396,7 +474,36 @@ pub(crate) struct Lifted {
 }
 
 pub(crate) fn lift(inp: &LiftInput) -> Lifted {
-    let mut f = Func::default();
+    let mut f = Func {
+        riscv: inp.arch == Arch::Riscv64,
+        ..Func::default()
+    };
+    let (mut uses_k, mut uses_x87, mut uses_rvv) = (false, false, false);
+    let mut vec_bits = 128;
+    let mut rvv = crate::lift_rvv::Scan::default();
+    for d in inp.decs {
+        match &d.raw {
+            Raw::X86(ins) => {
+                let (k, x87, bits) = crate::lift_x86::scan(ins);
+                uses_k |= k;
+                uses_x87 |= x87;
+                vec_bits = vec_bits.max(bits);
+            }
+            Raw::Rv(ins) if ins.op.is_vector() => {
+                uses_rvv = true;
+                rvv.add(ins);
+            }
+            _ => {}
+        }
+    }
+    // A function declared to return `long double` returns it on the x87 stack even
+    // when all it does is pass on what another function returned.
+    if inp.arch == Arch::X86_64 {
+        if let Some(r) = inp.info.and_then(|i| i.ret) {
+            uses_x87 |= is_x87_type(inp.types, r);
+        }
+    }
+    f.vec_bits = vec_bits;
     // Block 0 is a synthetic entry so the real first block may have predecessors.
     let entry_addr = inp.base;
     f.blocks.push(BlockData {
@@ -434,7 +541,23 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         captured: HashMap::new(),
         texter: Texter::new(),
         x86info: iced_x86::InstructionInfoFactory::new(),
+        uses_k,
+        uses_x87,
+        uses_rvv,
+        rvv_keep: rvv.keep,
+        rvv_type: None,
+        vec_bits,
     };
+    let rvv_types = if uses_rvv {
+        crate::lift_rvv::types_at_blocks(inp.decs, inp.cfg)
+    } else {
+        Vec::new()
+    };
+    if let Some((a, b)) = rvv.overlap() {
+        l.warnings.push(format!(
+            "vector registers v{a} and v{b} can be one register group here: an instruction that works on the group is shown as working on v{a} alone"
+        ));
+    }
     if inp.cfg.blocks.is_empty() {
         l.f.blocks[0].term = Term::Trap;
         return Lifted {
@@ -494,6 +617,7 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         let b = (bi + 1) as B;
         l.cur = b;
         l.addr = cb.start;
+        l.rvv_type = rvv_types.get(bi).copied().flatten();
         if cb.count > 0 {
             do_captures(&mut l, cb.start, HINT_BLOCK);
         }

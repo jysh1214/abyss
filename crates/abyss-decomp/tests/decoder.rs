@@ -116,8 +116,6 @@ struct Report {
     boundary: usize,
     kind: usize,
     text: usize,
-    /// Instructions objdump knows but that are outside RV64GC (vector extension).
-    outside: usize,
     examples: Vec<String>,
 }
 
@@ -154,24 +152,6 @@ fn compare(arch: Arch, base: u64, code: &[u8], exp: &[Expect]) -> Report {
             } else {
                 j += 1;
             }
-            continue;
-        }
-        // The static libc carries V-extension string functions. They are outside
-        // RV64GC: we must report them as Invalid (with the same length), nothing more.
-        if arch == Arch::Riscv64 && e.text.starts_with('v') {
-            r.outside += 1;
-            if g.kind != InsnKind::Invalid {
-                r.kind += 1;
-                note(
-                    &mut r,
-                    format!(
-                        "at {:#x}: `{}` is outside RV64GC but decoded as `{}`",
-                        g.addr, e.text, g.text
-                    ),
-                );
-            }
-            i += 1;
-            j += 1;
             continue;
         }
         let want = match arch {
@@ -262,8 +242,8 @@ fn check_corpus(name: &str) {
     let (base, code) = img.section(".text").expect(".text");
     let r = compare(img.arch, base, code, &exp);
     println!(
-        "decoder corpus {name}: {} instructions, {} boundary, {} kind/target, {} text mismatches, {} outside the supported extensions\n{:#?}",
-        r.insns, r.boundary, r.kind, r.text, r.outside, r.examples
+        "decoder corpus {name}: {} instructions, {} boundary, {} kind/target, {} text mismatches\n{:#?}",
+        r.insns, r.boundary, r.kind, r.text, r.examples
     );
     assert_eq!(r.boundary, 0, "instruction boundaries differ from objdump");
     assert_eq!(r.kind, 0, "instruction kinds differ from objdump");
@@ -301,7 +281,10 @@ fn riscv_alias_spelling() {
         (&[0x53, 0x15, 0xb5, 0xa2], "flt.d a0, fa0, fa1"),
         (&[0x73, 0x00, 0x10, 0x00], "ebreak"),
         (&[0x00, 0x00], "unimp"),
-        (&[0x57, 0x70, 0x00, 0x0d], ".byte 0x57, 0x70, 0x00, 0x0d"),
+        (&[0x57, 0x70, 0x00, 0x0d], "vsetvli zero, zero, e32, m1, ta, ma"),
+        (&[0x07, 0x80, 0x05, 0x02], "vle8.v v0, (a1)"),
+        (&[0x57, 0x34, 0x88, 0x00], "vadd.vi v8, v8, -16, v0.t"),
+        (&[0x0b, 0x00, 0x00, 0x00], ".byte 0x0b, 0x00, 0x00, 0x00"),
     ];
     for (bytes, want) in cases {
         let ins = disassemble(Arch::Riscv64, bytes, 0x1000);
@@ -309,9 +292,30 @@ fn riscv_alias_spelling() {
         assert_eq!(ins[0].text, *want);
         assert_eq!(ins[0].len as usize, bytes.len());
     }
-    // A vector instruction is outside RV64GC: Invalid, four bytes long.
-    let v = disassemble(Arch::Riscv64, &[0x57, 0x70, 0x00, 0x0d], 0);
+    // An opcode kept free for custom extensions: Invalid, four bytes long.
+    let v = disassemble(Arch::Riscv64, &[0x0b, 0x00, 0x00, 0x00], 0);
     assert_eq!(v[0].kind, InsnKind::Invalid);
+}
+
+/// The vector extension: every mnemonic, a few encodings of each, and a sample of the
+/// words in its opcodes that are no instruction (`tests/fixtures/build.sh rvv`).
+#[test]
+fn riscv_vector_matches_objdump() {
+    let path = format!("{}/tests/fixtures/rvv.objdump", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).expect("rvv.objdump");
+    let (mut n, mut unknown) = (0, 0);
+    let mut names = std::collections::HashSet::new();
+    for line in text.lines() {
+        let (word, want) = line.split_once('\t').expect("word and text");
+        let w = u32::from_str_radix(word, 16).expect("hex word");
+        let ins = rv::decode(&w.to_le_bytes()).expect("four bytes");
+        assert_eq!(rv::format(&ins, 0, Style::NoAlias), want, "word {word}");
+        assert_eq!(ins.len, 4);
+        n += 1;
+        unknown += (want == "<unknown>") as usize;
+        names.insert(want.split(' ').next().unwrap_or("").to_string());
+    }
+    assert!(n > 2500 && unknown > 500 && names.len() > 600, "{n} {unknown} {}", names.len());
 }
 
 #[test]
