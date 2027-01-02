@@ -95,7 +95,7 @@ fn frame_text(frame: &Frame) -> String {
 impl Session {
     /// Start the program under GDB and run it to `main`.
     pub fn launch(req: &RunRequest) -> Result<(Session, String)> {
-        let Started { mut gdb, qemu, stdout_path, stderr_path, remote } = start(req)?;
+        let Started { mut gdb, qemu, stdout_path, stderr_path, remote, .. } = start(req)?;
         let _ = gdb.cmd("-break-insert -t -f main");
         let launch = if remote { "-exec-continue" } else { "-exec-run" };
         gdb.cmd_timeout(launch, Duration::from_secs(60)).map_err(|e| anyhow!("could not start the program: {e}"))?;

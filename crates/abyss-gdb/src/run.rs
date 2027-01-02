@@ -112,7 +112,16 @@ pub struct RunRequest {
     /// The program does not end by itself: serve, then ask it to stop. `timeout` does not
     /// apply to such a run; the schedule in here bounds it.
     pub serve: Option<Serve>,
+    /// Look for memory leaks when the program exits (an AddressSanitizer build run
+    /// directly on this machine). See `LEAK_CHECK`.
+    pub leaks: bool,
 }
+
+/// Where LeakSanitizer begins its check at exit. It stops the program's threads with
+/// ptrace, which it cannot do while a debugger holds them: it would report a fatal error
+/// instead of leaks. So GDB stops here and lets go of the program, which then finishes
+/// on its own; by now the program's own exit handlers have run under GDB.
+const LEAK_CHECK: &str = "__lsan::DoLeakCheck";
 
 #[derive(Debug, Clone)]
 pub struct Hit {
@@ -189,11 +198,14 @@ fn free_port() -> Result<u16> {
 
 /// Environment the sanitizer runtimes need so their reports land in files we can read,
 /// merged with whatever the caller already set for the same variables.
-fn sanitizer_env(req: &RunRequest, log_dir: &Path, symbolizer: Option<&str>) -> Vec<(String, String)> {
+fn sanitizer_env(req: &RunRequest, log_dir: &Path, symbolizer: Option<&str>, leaks: bool) -> Vec<(String, String)> {
     let log = |name: &str| log_dir.join(name).to_string_lossy().to_string();
+    // LeakSanitizer cannot run under ptrace: it is on only when GDB can let go of the
+    // program in time (`leaks`). With exitcode=0 leaks do not replace the program's own
+    // exit status, and its buffered output is still written.
+    let leak_options = if leaks { "detect_leaks=1:exitcode=0" } else { "detect_leaks=0" };
     let mut wanted: Vec<(String, String)> = vec![
-        // LeakSanitizer cannot run under ptrace; leave it off rather than fail the run.
-        ("ASAN_OPTIONS".into(), format!("abort_on_error=1:detect_leaks=0:log_path={}", log("asan"))),
+        ("ASAN_OPTIONS".into(), format!("abort_on_error=1:{leak_options}:log_path={}", log("asan"))),
         ("UBSAN_OPTIONS".into(), format!("print_stacktrace=1:report_error_type=1:log_path={}", log("ubsan"))),
         ("TSAN_OPTIONS".into(), format!("log_path={}", log("tsan"))),
     ];
@@ -252,6 +264,29 @@ enum Bp {
     Main,
     Probe(usize),
     UbsanReport,
+    /// `exit`: its argument is the exit status, which is not seen once GDB has let go.
+    Exit,
+    LeakCheck,
+}
+
+/// Wait until process `pid`, which is not a child of this one, is gone.
+fn wait_gone(pid: i32, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        // Ended but not collected by its parent yet: as good as gone.
+        let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| s.rsplit_once(')').map(|(_, rest)| rest.trim_start().starts_with('Z')))
+            .unwrap_or(false);
+        if !alive || zombie {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub struct QemuGuard(Option<Child>);
@@ -446,6 +481,8 @@ pub struct Started {
     /// True when GDB is connected to an emulator's gdbstub rather than running the
     /// program itself: start with `-exec-continue`, and interrupts are unavailable.
     pub remote: bool,
+    /// Breakpoint at the start of the leak check, when leaks are looked for.
+    pub leak_check: Option<i64>,
 }
 
 /// Start GDB, load the program and get it ready to run: arguments, environment and
@@ -461,11 +498,19 @@ pub fn start(req: &RunRequest) -> Result<Started> {
         }
         (_, other) => other.clone(),
     };
-    let env = sanitizer_env(req, &req.scratch, symbolizer.as_deref());
-
     let mut gdb = Gdb::spawn(&req.gdb)?;
     gdb.cmd(&format!("-file-exec-and-symbols {}", crate::mi::quote(&req.program.to_string_lossy())))
         .map_err(|e| anyhow!("gdb cannot load {}: {e}", req.program.display()))?;
+    // Leaks can be looked for only where GDB can be told when to let go: the program
+    // must have the leak check in it, under its name. (Not under an emulator, which
+    // gives LeakSanitizer no ptrace at all.)
+    let mut leak_check = None;
+    if req.leaks && !remote {
+        if let Ok(r) = gdb.cmd(&format!("-break-insert {LEAK_CHECK}")) {
+            leak_check = r.data.get("bkpt").filter(|b| b.str("pending").is_none()).and_then(|b| b.int("number"));
+        }
+    }
+    let env = sanitizer_env(req, &req.scratch, symbolizer.as_deref(), leak_check.is_some());
 
     let mut qemu = QemuGuard(None);
     match &req.launcher {
@@ -520,7 +565,7 @@ pub fn start(req: &RunRequest) -> Result<Started> {
             let _ = gdb.wait_stop(Duration::from_millis(200));
         }
     }
-    Ok(Started { gdb, qemu, stdout_path, stderr_path, remote })
+    Ok(Started { gdb, qemu, stdout_path, stderr_path, remote, leak_check })
 }
 
 /// A profile taken by interrupting the program at a fixed interval and reading its stack.
@@ -535,7 +580,7 @@ pub struct SampledRun {
 }
 
 pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
-    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote, .. } = start(req)?;
     let mut out = SampledRun::default();
     out.outcome.status = "error".into();
     let started = Instant::now();
@@ -635,7 +680,7 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
 }
 
 pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
-    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote } = start(req)?;
+    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote, leak_check } = start(req)?;
     let mut outcome = RunOutcome { status: "error".into(), ..Default::default() };
     let started = Instant::now();
 
@@ -673,6 +718,18 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
             }
         }
     }
+    if let Some(n) = leak_check {
+        bps.push((n, Bp::LeakCheck));
+        if let Ok(r) = gdb.cmd("-break-insert -f exit") {
+            if let Some(n) = r.data.get("bkpt").and_then(|b| b.int("number")) {
+                bps.push((n, Bp::Exit));
+            }
+        }
+    }
+    // The status the program passed to `exit`, and the process GDB let go of so that
+    // its leak check could run.
+    let mut exit_status: Option<i32> = None;
+    let mut let_go: Option<i32> = None;
 
     let launch = if remote { "-exec-continue" } else { "-exec-run" };
     gdb.cmd_timeout(launch, Duration::from_secs(60)).map_err(|e| anyhow!("could not start the program: {e}"))?;
@@ -763,6 +820,24 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
                             }
                         }
                     }
+                    Some(Bp::Exit) => {
+                        // The first argument, wherever this machine passes it.
+                        let mut value = gdb.eval("(int)$rdi");
+                        if value.starts_with("<error") || value.is_empty() {
+                            value = gdb.eval("(int)$a0");
+                        }
+                        exit_status = value.split_whitespace().next().and_then(|v| v.parse::<i32>().ok()).or(exit_status);
+                    }
+                    Some(Bp::LeakCheck) => {
+                        let pid = gdb.inferior_pid;
+                        match gdb.cmd_timeout("-target-detach", Duration::from_secs(10)) {
+                            Ok(_) => let_go = pid,
+                            Err(e) => outcome.notes.push(format!("could not let go of the program for its leak check: {e}")),
+                        }
+                        if let_go.is_some() {
+                            break;
+                        }
+                    }
                     None => {}
                 }
             }
@@ -791,9 +866,26 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
             break;
         }
     }
-    outcome.duration_ms = started.elapsed().as_millis() as u64;
     gdb.shutdown();
     drop(qemu);
+    if let Some(pid) = let_go {
+        // The program is on its own now: the leak check, then the rest of its exit.
+        let limit = deadline.saturating_duration_since(Instant::now()).max(Duration::from_secs(30));
+        if wait_gone(pid, limit) {
+            outcome.status = "exited".into();
+            outcome.exit_code = exit_status;
+            if exit_status.is_none() {
+                outcome.notes.push("the program ended after the debugger let go of it for the leak check; its exit status was not seen".into());
+            }
+        } else {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+            outcome.status = "timeout".into();
+            outcome.notes.push(format!("still running {:.0}s after its leak check began; ended it", limit.as_secs_f64()));
+        }
+    }
+    outcome.duration_ms = started.elapsed().as_millis() as u64;
     if let Some(driver) = driver {
         apply_served(&mut outcome, driver.finish());
     }

@@ -1,6 +1,7 @@
-//! Reader for the text reports of AddressSanitizer, UndefinedBehaviorSanitizer and
-//! ThreadSanitizer. Turns each report into a finding whose stacks keep their roles
-//! (access / allocated / freed / previous ...), so they can be queried instead of re-read.
+//! Reader for the text reports of AddressSanitizer, UndefinedBehaviorSanitizer,
+//! ThreadSanitizer and LeakSanitizer. Turns each report into a finding whose stacks keep
+//! their roles (access / allocated / freed / previous ...), so they can be queried instead
+//! of re-read.
 
 use abyss_db::{NewFinding, NewFrame};
 
@@ -16,7 +17,7 @@ pub struct SanFrame {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
-    /// asan | ubsan | tsan
+    /// asan | ubsan | tsan | leak
     pub facet: String,
     /// heap-buffer-overflow, invalid-shift-exponent, data-race ...
     pub rule: String,
@@ -143,10 +144,12 @@ impl Report {
                 });
             }
         }
+        // A leak costs memory; the other reports are about memory or values being wrong.
+        let severity = if self.facet == "leak" { "warning" } else { "error" };
         NewFinding {
             facet: self.facet,
             rule: self.rule,
-            severity: "error".into(),
+            severity: severity.into(),
             message: self.message,
             file: primary.file,
             line: primary.line,
@@ -176,6 +179,40 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
                 facet: "asan".into(),
                 rule: rule.trim_end_matches(':').to_string(),
                 message: rest.split(" at pc ").next().unwrap_or(rest).to_string(),
+                ..Default::default()
+            });
+            open = true;
+            continue;
+        }
+        // LeakSanitizer lists one group of leaked objects after the other, each with the
+        // stack that allocated them: "Direct leak of 15 byte(s) in 3 object(s) allocated
+        // from:". An indirect leak is memory only a leaked object still pointed to.
+        if trimmed.contains("ERROR: LeakSanitizer: detected memory leaks") {
+            open = false;
+            continue;
+        }
+        let leak = trimmed
+            .strip_prefix("Direct leak of ")
+            .map(|r| (true, r))
+            .or_else(|| trimmed.strip_prefix("Indirect leak of ").map(|r| (false, r)));
+        if let Some((direct, rest)) = leak {
+            let mut numbers = rest.split_whitespace().filter_map(|w| w.parse::<u64>().ok());
+            let (bytes, objects) = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+            let what = format!(
+                "{bytes} byte{} in {objects} object{} allocated here {} never freed",
+                if bytes == 1 { "" } else { "s" },
+                if objects == 1 { "" } else { "s" },
+                if objects == 1 { "was" } else { "were" },
+            );
+            out.push(Report {
+                facet: "leak".into(),
+                rule: if direct { "memory-leak" } else { "indirect-leak" }.into(),
+                message: if direct {
+                    what
+                } else {
+                    format!("{what}; only leaked memory still pointed to {}", if objects == 1 { "it" } else { "them" })
+                },
+                stacks: vec![("allocated".into(), Vec::new())],
                 ..Default::default()
             });
             open = true;
@@ -390,6 +427,42 @@ ThreadSanitizer: reported 1 warnings
         assert_eq!(r.stacks[1].1[0].function.as_deref(), Some("worker"));
         assert_eq!(r.stacks[1].1[0].module.as_deref(), Some("race"));
         assert!(r.message.contains("global 'counter'"));
+    }
+
+    #[test]
+    fn leak_report() {
+        let text = "=================================================================
+==713966==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 15 byte(s) in 3 object(s) allocated from:
+    #0 0x55a2b28319b4 in malloc /llvm-project/compiler-rt/lib/asan/asan_malloc_linux.cpp:67:3
+    #1 0x55a2b2873607 in dup_label /home/u/demo/leak.c:5:50
+    #2 0x55a2b2873687 in lose /home/u/demo/leak.c:6:66
+    #3 0x55a2b28736cf in main /home/u/demo/leak.c:9:5
+
+Indirect leak of 100 byte(s) in 1 object(s) allocated from:
+    #0 0x55a2b28319b4 in malloc /llvm-project/compiler-rt/lib/asan/asan_malloc_linux.cpp:67:3
+    #1 0x55a2b28736e6 in main /home/u/demo/leak.c:11:24
+
+SUMMARY: AddressSanitizer: 115 byte(s) leaked in 4 allocation(s).
+";
+        let reports = parse_reports(text);
+        assert_eq!(reports.len(), 2);
+        let r = &reports[0];
+        assert_eq!((r.facet.as_str(), r.rule.as_str()), ("leak", "memory-leak"));
+        assert_eq!(r.message, "15 bytes in 3 objects allocated here were never freed");
+        assert_eq!(r.stacks.len(), 1);
+        assert_eq!((r.stacks[0].0.as_str(), r.stacks[0].1.len()), ("allocated", 4));
+        // The place to look is the caller of the allocator, not the allocator.
+        let p = r.primary().unwrap();
+        assert_eq!((p.function.as_deref(), p.line), (Some("dup_label"), Some(5)));
+        let r = &reports[1];
+        assert_eq!(r.rule, "indirect-leak");
+        assert_eq!(r.message, "100 bytes in 1 object allocated here was never freed; only leaked memory still pointed to it");
+        assert_eq!(r.primary().unwrap().function.as_deref(), Some("main"));
+        // A leak is a warning, and the same leak is the same finding however much leaked.
+        let f = reports[0].clone().into_finding(None, None);
+        assert_eq!((f.severity.as_str(), f.function.as_deref(), f.line), ("warning", Some("dup_label"), Some(5)));
     }
 
     #[test]

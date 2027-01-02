@@ -21,13 +21,36 @@ tool at the moment they matter; they are collected here so they can be read in a
 - Findings come only from programs abyss starts. A process that is already running, a
   service started by systemd for example, can be profiled (`prof record --pid`) but not
   checked for sanitizer reports or crashes, and a debug session cannot attach to it.
-- LeakSanitizer is off, because it cannot work under a debugger. On RISC-V under QEMU it
-  would not work without a debugger either.
+- Memory leaks are looked for only in runs of the `asan` variant of a program built for
+  this machine, and only when the program ends by returning from `main` or calling
+  `exit`. LeakSanitizer needs the machine's ptrace: GDB lets go of the program when the
+  leak check starts, and the emulator for RISC-V cannot provide it at all.
+  - What runs after that point (the rest of the exit) runs without the debugger: a
+    crash there is not recorded, and the exit status reported is the one the program
+    passed to `exit`.
+  - The check needs its own name in the program: not with a stripped binary, and not
+    with the sanitizer runtime linked as a shared library.
+  - It is conservative. A pointer to the block that is still in a register or on the
+    stack at exit counts as a use, so a leak can go unreported; it does not report
+    memory that is still reachable.
 - A crash shows where damage was noticed, not where it was done. When the program counter
   is outside every module, abyss says so instead of printing a stack; the asan variant
   usually shows the cause.
 - UBSan findings get the local variables of the faulting frame for the first 20 reports
   of a run only.
+
+## Coverage
+
+- Coverage comes only from runs of a `cov` variant, which is compiled with counters in
+  it: it is not the plain build, and its timing says nothing about the plain build.
+- It is clang's source-based coverage: lines, functions and the outcomes of conditions,
+  for C and C++ code compiled through `abyss build`. A library that was not built that
+  way has none.
+- Only the process abyss starts is followed, as for every run.
+- One row per line with code is stored for every run. For a large program with many
+  runs that is the biggest part of the report.
+- A report written by an abyss from before coverage is read as it is; it gets the
+  coverage tables the first time it is opened for writing.
 
 ## A report that was copied or moved
 
@@ -50,8 +73,8 @@ tool at the moment they matter; they are collected here so they can be read in a
   cannot interrupt a running program, so a hang is recorded without a stack and
   `dbg interrupt` is unavailable. The same goes for a served program that ignores the
   stop signal.
-- Sanitizer variants need compiler-rt for riscv64 in the LLVM install
-  (`tools/riscv64-compiler-rt.sh`). ASan, UBSan and TSan then work under QEMU.
+- Sanitizer and coverage variants need compiler-rt for riscv64 in the LLVM install
+  (`tools/riscv64-compiler-rt.sh`). ASan, UBSan, TSan and coverage then work under QEMU.
 - On a RISC-V host: abyss itself builds for riscv64, and reading a report, disassembly,
   pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
   running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.

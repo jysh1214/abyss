@@ -35,6 +35,8 @@ pub enum Kind {
     Asan,
     Tsan,
     Lto,
+    /// Built to count which lines, functions and branches a run executes.
+    Cov,
 }
 
 impl Kind {
@@ -44,6 +46,7 @@ impl Kind {
             Kind::Asan => "asan",
             Kind::Tsan => "tsan",
             Kind::Lto => "lto",
+            Kind::Cov => "cov",
         }
     }
 }
@@ -78,7 +81,7 @@ impl Target {
     }
 }
 
-/// A build variant as the user names it: `plain`, `asan`, `tsan`, `lto`, optionally with
+/// A build variant as the user names it: `plain`, `asan`, `tsan`, `lto`, `cov`, optionally with
 /// a target: `plain@riscv64`. Without a target it is built for the machine abyss runs on,
 /// so `plain` is an x86-64 build on an x86-64 machine and a RISC-V build on a RISC-V one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +108,8 @@ impl VariantSpec {
             "asan" => Kind::Asan,
             "tsan" => Kind::Tsan,
             "lto" => Kind::Lto,
-            other => bail!("unknown variant kind `{other}` (plain, asan, tsan, lto; add @riscv64 for RISC-V)"),
+            "cov" => Kind::Cov,
+            other => bail!("unknown variant kind `{other}` (plain, asan, tsan, lto, cov; add @riscv64 for RISC-V)"),
         };
         let target = match target_text {
             None | Some("host") | Some("native") => match host {
@@ -271,6 +275,8 @@ mod tests {
         let v = VariantSpec::parse_on("lto@riscv64", x86).unwrap();
         assert_eq!((v.name.as_str(), v.kind, v.target), ("lto@riscv64", Kind::Lto, Target::Riscv64));
         assert_eq!(VariantSpec::parse_on("plain@x86_64", x86).unwrap().name, "plain");
+        let v = VariantSpec::parse_on("cov@riscv64", x86).unwrap();
+        assert_eq!((v.name.as_str(), v.kind, v.target), ("cov@riscv64", Kind::Cov, Target::Riscv64));
         assert!(VariantSpec::parse_on("msan", x86).is_err());
         assert!(VariantSpec::parse_on("plain@arm", x86).is_err());
     }

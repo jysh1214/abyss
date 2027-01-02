@@ -417,6 +417,28 @@ pub fn function_facts(db: &Db, scope: &Scope, f: &FunctionRef, limit: usize) -> 
             vec![int(scope.variant_id), names[0].clone()],
         ),
     )?;
+    if db.has_coverage() {
+        // What the runs of the revision's coverage builds say about this function,
+        // whichever variant is being looked at. A function local to its file is named
+        // `file.c:name` there.
+        add(
+            "coverage",
+            Q::new(
+                "SELECT c.variant, c.runs, c.calls,
+                        (SELECT count(DISTINCT l.line) FROM cov_line l JOIN run r ON r.id = l.run_id
+                          WHERE r.variant_id = c.vid AND l.file_id = c.file_id AND l.line BETWEEN c.line AND c.end_line) AS lines,
+                        (SELECT count(*) FROM (SELECT l.line FROM cov_line l JOIN run r ON r.id = l.run_id
+                          WHERE r.variant_id = c.vid AND l.file_id = c.file_id AND l.line BETWEEN c.line AND c.end_line
+                          GROUP BY l.line HAVING sum(l.count) = 0)) AS never_ran
+                 FROM (SELECT v.id AS vid, v.name AS variant, cf.file_id, cf.line, max(cf.end_line) AS end_line,
+                              count(DISTINCT cf.run_id) AS runs, sum(cf.count) AS calls
+                       FROM cov_function cf JOIN run r ON r.id = cf.run_id JOIN variant v ON v.id = r.variant_id
+                       WHERE v.revision_id = ?1 AND (cf.name = ?2 OR cf.name LIKE '%:' || ?2)
+                       GROUP BY v.id, cf.file_id, cf.line) c ORDER BY c.vid",
+                vec![int(scope.revision_id), names[0].clone()],
+            ),
+        )?;
+    }
     add(
         "findings (all variants)",
         Q::new(
@@ -626,6 +648,20 @@ pub fn source_line_sections(db: &Db, scope: &Scope, file_suffix: &str, line: i64
             vec![fid.clone(), int(line), int(scope.revision_id)],
         ),
     )?;
+    if db.has_coverage() {
+        add(
+            "coverage",
+            Q::new(
+                "SELECT v.name AS variant, count(DISTINCT c.run_id) AS runs, sum(c.count) AS times_run,
+                        (SELECT count(*) FROM (SELECT b.side FROM cov_branch b JOIN run r2 ON r2.id = b.run_id
+                          WHERE r2.variant_id = v.id AND b.file_id = c.file_id AND b.line = c.line
+                          GROUP BY b.side HAVING sum(b.count) = 0)) AS branch_outcomes_never_taken
+                 FROM cov_line c JOIN run r ON r.id = c.run_id JOIN variant v ON v.id = r.variant_id
+                 WHERE c.file_id = ?1 AND c.line = ?2 AND v.revision_id = ?3 GROUP BY v.id ORDER BY v.id",
+                vec![fid.clone(), int(line), int(scope.revision_id)],
+            ),
+        )?;
+    }
     add(
         "findings with this line on a stack",
         Q::new(

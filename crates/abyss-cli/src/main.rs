@@ -2,6 +2,7 @@
 
 mod build;
 mod code;
+mod cov;
 mod dbg;
 mod out;
 mod prof;
@@ -17,8 +18,8 @@ use show::Sel;
 use std::path::PathBuf;
 
 const ABOUT: &str = "abyss: Analyze Bytes & Symbols. One report for a program across build variants \
-(plain, asan, tsan, lto; x86-64 and riscv64): compiler facts, static analysis, sanitizer and crash \
-findings from runs under GDB, profiles, disassembly and pseudo-C.";
+(plain, asan, tsan, lto, cov; x86-64 and riscv64): compiler facts, static analysis, sanitizer, leak and \
+crash findings from runs under GDB, coverage, profiles, disassembly and pseudo-C.";
 
 const BUILD_HELP: &str = "The project's build files do not change: for the duration of the command, CC, CXX and the
 first PATH entry point at a compiler wrapper that adds the variant's flags.
@@ -51,10 +52,27 @@ stop, instead of being recorded as a hang. Start it with its foreground option:
 The --while command runs in the current directory with ABYSS_PID set to the program's
 process id; its output is kept next to the program's.
 
-- Leak detection is off in these runs: LeakSanitizer cannot work under a debugger.
+- Memory leaks: a run of the asan variant that ends by returning from main or calling exit
+  is checked for them, and each becomes a finding with the stack that allocated the memory.
+  Not for a program built for another architecture: the emulator cannot do that check.
+- Coverage: a run of the cov variant records which lines, functions and branches it
+  executed, also when it crashes or is stopped; see `abyss cov`.
 - Only the process abyss starts is followed, not processes it forks.
 - A variant built for another architecture runs in the configured emulator. A program that
   hangs there is recorded without a stack, because the emulator cannot be interrupted.";
+
+const COV_HELP: &str = "Coverage comes from a variant of its own, built to count what runs:
+
+  abyss build -V cov -- make BUILD={build}
+  abyss run -V cov -- demo dot 100            # each run adds its counts
+  abyss cov                                   # files, most lines never run first
+  abyss cov fn --missed                       # functions no run entered
+  abyss cov lines vec_dot                     # the function line by line
+  abyss cov lines vec.c:30 --missed           # what did not run, from line 30 on
+
+Without --run the runs of the variant are taken together: a line counts as run when any
+of them ran it. A line that is not listed has no code of its own. -V cov@riscv64 looks
+at the RISC-V build.";
 
 const PROF_RECORD_HELP: &str = "  abyss prof record -- demo dot 2000000
   abyss prof record -V plain@riscv64 -- demo dot 2000000
@@ -80,7 +98,8 @@ const AFTER: &str = "Typical session:
   abyss status                                 # what has been built and recorded
   abyss fn list --sort findings                # where to look
   abyss fn show <function>                     # everything known about one function
-  abyss run -V asan -- <program> <args>        # run under GDB; crashes and sanitizer reports become findings
+  abyss run -V asan -- <program> <args>        # run under GDB; crashes, sanitizer reports and leaks become findings
+  abyss build -V cov -- make BUILD={build}; abyss run -V cov -- <program> <args>; abyss cov
   abyss prof record -- <program> <args>; abyss prof top
   abyss dec <function>; abyss dis <function>
 
@@ -104,7 +123,7 @@ struct Cli {
     /// Source revision to look at (default: the latest)
     #[arg(long, global = true, value_name = "LABEL")]
     rev: Option<String>,
-    /// Build variant: plain, asan, tsan, lto, optionally @riscv64 (default: plain)
+    /// Build variant: plain, asan, tsan, lto, cov, optionally @riscv64 (default: plain)
     #[arg(short = 'V', long, global = true, value_name = "SPEC")]
     variant: Option<String>,
     /// Binary of the variant to look at, by path suffix (default: the executable)
@@ -201,7 +220,7 @@ enum Cmd {
     What { address: String },
     /// Findings from static analysis, sanitizers and crashes, across variants
     Findings {
-        /// static, asan, ubsan, tsan, crash or hang
+        /// static, asan, ubsan, tsan, leak, crash or hang
         #[arg(long)]
         facet: Option<String>,
         #[arg(long = "fn", value_name = "FUNCTION")]
@@ -292,6 +311,15 @@ enum Cmd {
     Prof {
         #[command(subcommand)]
         cmd: ProfCmd,
+    },
+    /// Coverage of the runs of the cov variant: by file, or `fn` / `lines`
+    #[command(after_help = COV_HELP)]
+    Cov {
+        /// One run instead of all runs of the variant together
+        #[arg(long, global = true)]
+        run: Option<i64>,
+        #[command(subcommand)]
+        cmd: Option<CovCmd>,
     },
     /// Runs recorded for the revision
     Runs {
@@ -432,6 +460,28 @@ enum ProfCmd {
     },
     /// Self-time change per function between two profile runs
     Diff { run_a: i64, run_b: i64 },
+}
+
+#[derive(Subcommand)]
+enum CovCmd {
+    /// Source files by lines that never ran (what `abyss cov` alone shows)
+    Files,
+    /// Functions by lines that never ran
+    Fn {
+        /// Only functions that were never entered
+        #[arg(long)]
+        missed: bool,
+        #[arg(long)]
+        grep: Option<String>,
+    },
+    /// The lines of a function or a source file (file.c or file.c:120), with how often
+    /// each ran
+    Lines {
+        target: String,
+        /// Only lines that never ran, and conditions with an outcome never taken
+        #[arg(long)]
+        missed: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -595,6 +645,14 @@ fn dispatch(cli: Cli) -> Result<i32> {
                 ProfCmd::Diff { run_a, run_b } => prof::diff(&project, &out, run_a, run_b)?,
             }
         }
+        Cmd::Cov { run, cmd } => {
+            let (rev, var) = (cli.rev.as_deref(), cli.variant.as_deref());
+            match cmd {
+                None | Some(CovCmd::Files) => cov::files(&project, &out, rev, var, run)?,
+                Some(CovCmd::Fn { missed, grep }) => cov::functions(&project, &out, rev, var, run, missed, grep.as_deref())?,
+                Some(CovCmd::Lines { target, missed }) => cov::lines(&project, &out, rev, var, run, &target, missed)?,
+            }
+        }
         Cmd::Runs { cmd: None } => show::runs(&project, &sel, &out)?,
         Cmd::Runs { cmd: Some(RunsCmd::Show { id }) } => show::run_show(&project, &out, id)?,
         Cmd::Probe { id } => show::probe(&project, &out, id)?,
@@ -698,6 +756,20 @@ fn doctor(project: &Project) -> Result<()> {
                 &format!("sanitizer runtime ({})", std::env::consts::ARCH),
                 if has_asan { "present".into() } else { "compiler-rt not installed; `-V asan` and `-V tsan` are unavailable".into() },
             );
+            // Coverage needs the profile runtime to link against and the two tools that
+            // read what a run wrote.
+            let profile = std::process::Command::new(&tc.clang).arg("-print-file-name=libclang_rt.profile.a").output().ok();
+            let has_profile = profile.map(|o| String::from_utf8_lossy(&o.stdout).trim().contains('/')).unwrap_or(false);
+            let tools = tc.bin.join("llvm-profdata").is_file() && tc.bin.join("llvm-cov").is_file();
+            line(
+                has_profile && tools,
+                "coverage (cov variant)",
+                match (has_profile, tools) {
+                    (true, true) => "profile runtime, llvm-profdata and llvm-cov present".into(),
+                    (false, _) => "no profile runtime in compiler-rt; `-V cov` is unavailable".into(),
+                    (_, false) => "no llvm-profdata / llvm-cov next to clang; coverage of a run cannot be read".into(),
+                },
+            );
         }
         Err(e) => line(false, "clang", format!("{e:#}")),
     }
@@ -746,6 +818,22 @@ fn doctor(project: &Project) -> Result<()> {
                     } else {
                         "no compiler-rt for riscv64 in this LLVM install; `-V asan@riscv64` and `-V tsan@riscv64` are \
                          unavailable (tools/riscv64-compiler-rt.sh adds it)"
+                            .into()
+                    },
+                );
+                let rt = std::process::Command::new(&tc.clang)
+                    .args(["--target=riscv64-unknown-linux-gnu", "-print-file-name=libclang_rt.profile.a"])
+                    .output()
+                    .ok();
+                let has = rt.map(|o| String::from_utf8_lossy(&o.stdout).trim().contains('/')).unwrap_or(false);
+                line(
+                    has,
+                    "coverage runtime (riscv64)",
+                    if has {
+                        "present".into()
+                    } else {
+                        "no compiler-rt for riscv64 in this LLVM install; `-V cov@riscv64` is unavailable \
+                         (tools/riscv64-compiler-rt.sh adds it)"
                             .into()
                     },
                 );

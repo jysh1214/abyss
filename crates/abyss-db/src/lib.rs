@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 pub use rusqlite;
 
 /// Bumped whenever `schema.sql` changes incompatibly.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 const SCHEMA: &str = include_str!("schema.sql");
+/// What version 2 added to version 1: the coverage tables.
+const SCHEMA_COVERAGE: &str = include_str!("schema_cov.sql");
 
 pub struct Db {
     pub conn: Connection,
@@ -75,9 +77,19 @@ impl Db {
             // WAL lets readers (the TUI) keep working while a run is being recorded.
             let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
             conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SCHEMA} {SCHEMA_COVERAGE} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))
             .context("creating the report schema")?;
+        } else if version == 1 {
+            // A report from before coverage: everything in it is as it is now, only the
+            // coverage tables are missing. A writer adds them; a reader (a copy of the
+            // report on a read-only disk, say) goes without, and has no coverage to show.
+            if writable {
+                conn.execute_batch(&format!(
+                    "BEGIN; {SCHEMA_COVERAGE} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))
+                .context("adding the coverage tables to the report")?;
+            }
         } else if version != SCHEMA_VERSION {
             bail!(
                 "the report was written by an incompatible abyss (schema {version}, this build \
@@ -88,6 +100,16 @@ impl Db {
             conn.pragma_update(None, "synchronous", "NORMAL")?;
         }
         Ok(Db { conn, file_ids: RefCell::new(HashMap::new()), dir: None, roots: RefCell::new(None) })
+    }
+
+    /// Does this report have the coverage tables? One written before abyss recorded
+    /// coverage, opened read-only, does not.
+    pub fn has_coverage(&self) -> bool {
+        self.scalar_i64("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'cov_line'", &[])
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+            > 0
     }
 
     /// Tell the report which project root it belongs to and which it had before.
@@ -494,6 +516,36 @@ mod tests {
         assert_eq!(t.more, 2);
         assert_eq!(t.get(0, "path"), Some(&Cell::Text("/src/f1.c".into())));
         assert!(t.render(40).contains("2 more rows"));
+    }
+
+    #[test]
+    fn a_report_from_before_coverage_is_read_as_it_is_and_extended_when_written() {
+        let dir = std::env::temp_dir().join(format!("abyss-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.db");
+        {
+            // What abyss wrote before schema version 2.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")).unwrap();
+            conn.execute("INSERT INTO revision(label, created_at) VALUES ('r1', 0)", []).unwrap();
+        }
+        // A reader takes it as it is: everything but coverage.
+        let reader = Db::open_readonly(&path).unwrap();
+        assert!(!reader.has_coverage());
+        assert_eq!(reader.scalar_text("SELECT label FROM revision", &[]).unwrap().as_deref(), Some("r1"));
+        drop(reader);
+        // A writer adds the coverage tables and keeps what was there.
+        let writer = Db::open(&path).unwrap();
+        assert!(writer.has_coverage());
+        assert_eq!(writer.scalar_i64("PRAGMA user_version", &[]).unwrap(), Some(SCHEMA_VERSION as i64));
+        assert_eq!(writer.scalar_text("SELECT label FROM revision", &[]).unwrap().as_deref(), Some("r1"));
+        assert_eq!(writer.scalar_i64("SELECT count(*) FROM cov_line", &[]).unwrap(), Some(0));
+        drop(writer);
+        // A report from a newer abyss is refused instead of misread.
+        Connection::open(&path).unwrap().execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1)).unwrap();
+        assert!(Db::open_readonly(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

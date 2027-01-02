@@ -146,6 +146,7 @@ pub fn record(project: &Project, out: &Out, args: &RecordArgs) -> Result<()> {
             symbolizer: symbolizer(project),
             stdin: None,
             serve,
+            leaks: false,
         };
         let sampled = abyss_gdb::sample_run(&request, Duration::from_millis(args.interval_ms.max(5)))?;
         let located = locate_gdb_samples(&db, resolved.binary_id, &exe_path, &sampled);

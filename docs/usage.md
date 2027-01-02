@@ -11,9 +11,10 @@ One source **revision** has several build **variants**, and each variant has sev
 ```
 revision (git commit or label)
   variant plain          facts, remarks, static analysis, crashes, profiles
-  variant asan           AddressSanitizer + UBSan findings
+  variant asan           AddressSanitizer + UBSan findings, memory leaks
   variant tsan           ThreadSanitizer findings
   variant lto            static link + LTO: whole-program facts
+  variant cov            coverage: which lines, functions and branches the runs executed
   variant plain@riscv64  the same kinds again, for another architecture
     run 1, run 2, ...    status, findings, probe values, samples
 ```
@@ -80,6 +81,7 @@ abyss bins -V asan                       # what was built for the variant
 abyss run -- app --input data.bin        # plain: crashes, hangs, probes
 abyss run -V asan -- app --input data.bin    # memory errors and undefined behaviour
 abyss run -V tsan -- app --input data.bin    # data races
+abyss run -V cov -- app --input data.bin     # what the workload executes; then: abyss cov
 abyss prof record -- app --input data.bin    # where the time goes (plain)
 abyss prof record -V lto -- app --input data.bin
 abyss run -V plain@riscv64 -- app --input data.bin     # in the emulator
@@ -94,7 +96,9 @@ Which variant answers which question:
 | Does it crash or hang, and where? | `plain` | `abyss run` |
 | What value does X have at this point? | any | `abyss run --probe` |
 | Is memory misused, is there undefined behaviour? | `asan` | `abyss run -V asan` |
+| Does it leak memory? | `asan` | `abyss run -V asan` (a run that exits) |
 | Is there a data race? | `tsan` | `abyss run -V tsan` |
+| Which code did the workload never reach? | `cov` | `abyss run -V cov`, then `abyss cov` |
 | Where does the time go? | `plain` (or `lto`) | `abyss prof record` |
 | The same, on RISC-V | `...@riscv64` | same commands with `-V ...@riscv64` |
 
@@ -118,7 +122,12 @@ Details that matter for real workloads:
 - **One program per run.** `abyss run` starts one program under GDB. A workload that is
   a script or a test runner launching several programs is not followed into its
   children; run the programs it launches one at a time.
-- **Leaks.** LeakSanitizer is off in these runs: it cannot work under a debugger.
+- **Leaks.** A run of the `asan` variant is checked for memory leaks when the program
+  exits (returns from `main` or calls `exit`). Each place that allocated memory which
+  was never freed is a finding (`abyss findings --facet leak`) with the stack of the
+  allocation; memory that only a leaked block still pointed to is listed as an indirect
+  leak. The program's exit status and output are its own. Not for a program that runs
+  in the emulator, and not for a run that ends in a crash or is killed.
 
 Every run is kept. `abyss runs` lists them, `abyss runs show <id>` shows one (output,
 findings, probes, loaded libraries), and `abyss findings` merges what all variants and
@@ -216,6 +225,40 @@ abyss dbg stop
 Each command prints where the program is now, the source line and the locals.
 `abyss dbg help` lists the commands; `abyss dbg list` shows live sessions.
 
+## Coverage
+
+Coverage has a variant of its own, built to count what runs. Every run of that variant
+adds its counts to the report:
+
+```sh
+abyss build -V cov -- make BUILD={build}
+abyss run -V cov -- app --input a.bin
+abyss run -V cov -- app --input b.bin
+abyss cov                            # source files, most lines never run first
+abyss cov fn --missed                # functions no run entered
+abyss cov fn --grep parse            # calls, lines and lines never run per function
+abyss cov lines <function>           # the function line by line, with counts
+abyss cov lines parser.c:120 --missed    # what did not run, from line 120 on
+abyss cov --run 7                    # one run instead of all of them together
+```
+
+`abyss cov lines` lists the lines that have code: how often each ran, and for a line
+with a condition how many of its outcomes were taken (`1/2`: the condition was only ever
+true, or only ever false). A line that is not listed has no code of its own. Taken
+together, a line counts as run when any run ran it.
+
+The counts are written while the program runs, so a run that crashes, times out or is
+stopped with a signal still contributes what it executed up to then. `abyss fn show`
+and `abyss src <file:line>` show coverage next to everything else, whichever variant
+you are looking at. `-V cov@riscv64` is the same for a RISC-V build.
+
+The test suite of a project is the usual workload: run each test program once.
+
+```sh
+for t in test_parse test_eval test_io; do abyss run -V cov -- "$t"; done
+abyss cov fn --missed
+```
+
 ## Profiles
 
 ```sh
@@ -253,6 +296,7 @@ Every listing is bounded (`--limit`, `--offset`) and says how many rows it left 
 | `src <file:line>` | everything known about one source line, across variants |
 | `what <0xaddr>` | function, line and inlined-from chain of an address |
 | `findings [--facet f] [--fn f] [--file f]`, `finding <id>` | defects from every source, with stacks and locals |
+| `cov`, `cov fn [--missed]`, `cov lines <fn or file> [--missed]` | what the runs of the cov variant executed |
 | `remarks [--fn f] [--kind missed] [--pass p]` | what the optimizer did, and what it could not do and why |
 | `records`, `record <name>`, `globals` | struct layouts and padding, globals |
 | `calls <fn> [--callers] [--source ast\|ir-compile\|ir-lto]` | call graph before and after optimization |

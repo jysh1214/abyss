@@ -11,6 +11,8 @@ analyzer, a profiler, a disassembler and a decompiler:
 | Why something was not optimized | clang optimization remarks | no |
 | Static analysis findings with their path | clang static analyzer (SARIF) | no |
 | Memory errors, undefined behaviour, data races | ASan / UBSan / TSan builds run under GDB | yes |
+| Memory leaks | LeakSanitizer, at the exit of an ASan run | yes |
+| Coverage: lines, functions and branches a workload executes | clang source-based coverage, a build variant of its own | yes |
 | Crashes and hangs with stack and locals | GDB | yes |
 | Values at chosen points of a run (probes) | GDB | yes |
 | Profiles | `perf` (native), a QEMU plugin (emulated RISC-V), or imported `perf script` text | yes |
@@ -24,8 +26,9 @@ Targets: x86-64 and riscv64 Linux programs.
 - An LLVM 22.1 or 23.1 installation (`abyss --supported-clang`) that includes headers
   and `llvm-config` next to `clang`.
   The plugin is compiled against it once per LLVM version and cached under
-  `~/.cache/abyss`. For the `lto` variant the installation needs `ld.lld`; for `asan`
-  and `tsan` it needs compiler-rt for the target.
+  `~/.cache/abyss`. For the `lto` variant the installation needs `ld.lld`; for `asan`,
+  `tsan` and `cov` it needs compiler-rt for the target, and for `cov` also
+  `llvm-profdata` and `llvm-cov`.
 - GDB for runs and debug sessions (one built with `--enable-targets=all` handles both
   architectures).
 - Optional: `perf` for native profiles (`kernel.perf_event_paranoid` at most 2).

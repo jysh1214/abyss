@@ -27,8 +27,25 @@ abyss tui                      the same queries                           <-  re
 - **An unchanged binary is not re-indexed** (same build id), because runs and profile
   samples point at its functions.
 
-`crates/abyss-db/src/schema.sql` is the schema, with comments. `abyss schema` prints the
-tables of a report.
+`crates/abyss-db/src/schema.sql` is the schema, with comments; `schema_cov.sql` holds the
+coverage tables, which schema version 2 added. `abyss schema` prints the tables of a
+report. A report of version 1 is still read; a writer adds the new tables to it.
+
+Two things a run does besides what GDB sees:
+
+- **Leaks (asan variant, native).** LeakSanitizer finds leaks at exit by stopping the
+  program's threads with ptrace, which fails while GDB holds them. So the run has a
+  breakpoint on `exit`, to note the status, and one on `__lsan::DoLeakCheck`: there GDB
+  detaches and ends, the program finishes by itself, and its leak report is read from
+  the sanitizer's log like every other report. `exitcode=0` keeps LeakSanitizer from
+  replacing the program's exit status and from skipping its output.
+- **Coverage (cov variant).** The variant is compiled with
+  `-fprofile-instr-generate -fcoverage-mapping -mllvm -runtime-counter-relocation`, and
+  the run sets `LLVM_PROFILE_FILE=...%c`: the counters are a memory-mapped file that
+  is up to date whenever the program ends, however it ends. Afterwards `llvm-profdata`
+  and `llvm-cov export` of the same LLVM turn it into counts per line (the lcov form)
+  and function extents (the JSON form), which go into `cov_line`, `cov_branch` and
+  `cov_function`, one set per run.
 
 ## Project directory
 

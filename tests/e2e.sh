@@ -25,10 +25,12 @@ copied=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-copied.XXXXXX")
 away="$work.away"
 # The demo once more, built for the RVA23 profile.
 profile=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rva23.XXXXXX")
+# A program that leaks memory.
+leaky=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-leak.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -206,6 +208,35 @@ else
     echo "skip: riscv64 (set ABYSS_RISCV_TOOLCHAIN)"
 fi
 
+# ---- coverage: a variant of its own; each run adds which lines, functions and branches ran
+cd "$work" || exit 2
+run "build cov" "$abyss" build -V cov -- make -s 'BUILD={build}';   ok; has 'variant cov'
+run "cov run" "$abyss" run -V cov -- demo dot 100
+has 'exited with status 0'; has 'coverage: [0-9]+ of [0-9]+ lines \([0-9.]+%\), [0-9]+ of 26 functions'
+cov_run=$(printf '%s\n' "$out" | sed -n 's/^run \([0-9]*\) (cov).*/\1/p')
+run "cov files" "$abyss" cov;                        ok; has 'coverage of cov \(1 run\)'; has '^vec\.c '; has 'fn_missed'
+run "cov fn missed" "$abyss" cov fn --missed;        ok; has 'histogram_sum +0 '; lacks 'vec_dot'
+run "cov fn" "$abyss" cov fn --grep vec_dot;         ok; has 'vec_dot +[0-9]+ +7 +0 +vec\.c:31'
+run "cov lines" "$abyss" cov lines vec_dot;          ok; has 'sum \+= a->data\[i\] \* b->data\[i\]'; has ' 2/2 '
+# A run that crashes still leaves its counts, and the runs add up.
+run "cov crash" "$abyss" run -V cov -- demo crash;   has 'killed by SIGSEGV'; has 'coverage: [0-9]+ of [0-9]+ lines'
+run "cov together" "$abyss" cov;                     ok; has '2 runs together'; has '^main\.c '
+run "cov one run" "$abyss" cov --run "${cov_run:-0}"; ok; has "coverage of cov \(run ${cov_run:-0}\)"
+run "cov missed lines" "$abyss" cov lines main.c --missed; ok; has 'return run_hist'; has ' 0/2 '
+run "cov json" "$abyss" --json cov fn --missed;      has '"function"'; has 'histogram_sum'
+run "cov in fn show" "$abyss" fn show vec_dot;       has '\[coverage\]'; has 'never_ran'
+run "cov in src" "$abyss" src vec.c:35;              has 'times_run'
+run "cov of another variant" "$abyss" -V asan cov;   has 'not built for coverage'
+# For riscv64 the LLVM install needs compiler-rt for that target, as the sanitizers do.
+if [ -n "$riscv" ] && "$abyss" doctor | grep -Eq 'ok +coverage runtime \(riscv64\)'; then
+    run "build cov riscv" "$abyss" build -V cov@riscv64 -- make -s 'BUILD={build}'; ok
+    run "cov run riscv" "$abyss" run -V cov@riscv64 -- demo dot 100
+    has 'exited with status 0'; has 'coverage: [0-9]+ of [0-9]+ lines'
+    run "cov fn riscv" "$abyss" -V cov@riscv64 cov fn --grep vec_dot; ok; has 'vec_dot +[0-9]+ +7 +0 '
+elif [ -n "$riscv" ]; then
+    echo "skip: riscv64 coverage (no compiler-rt for riscv64 in the LLVM install)"
+fi
+
 # ---- the report directory copied elsewhere: everything must read the same from it alone
 # A binary outside .abyss as well: built in the source tree and indexed by hand.
 cd "$work" || exit 2
@@ -218,6 +249,7 @@ home_asan=$("$abyss" -V asan dis copy_label 2>&1)
 home_intree=$("$abyss" -V tsan dec shape_area 2>&1)
 home_finding=$("$abyss" finding "${id:-0}" 2>&1)
 home_fn=$("$abyss" fn show vec_dot 2>&1)
+home_cov=$("$abyss" cov lines vec_dot 2>&1)
 overflows=$("$abyss" query "SELECT count(DISTINCT fingerprint) FROM finding WHERE rule = 'heap-buffer-overflow'" 2>&1 | tail -1)
 cp -r "$work/.abyss" "$copied/.abyss"
 # Nothing of the project may be reachable at its old place: the sources, the in-tree
@@ -231,6 +263,7 @@ run "copied: dis asan" "$abyss" -C "$copied" -V asan dis copy_label; ok; same "$
 run "copied: in-tree binary" "$abyss" -C "$copied" -V tsan dec shape_area; ok; same "$home_intree"
 run "copied: finding" "$abyss" -C "$copied" finding "${id:-0}";     ok; same "$home_finding"
 run "copied: fn show" "$abyss" -C "$copied" fn show vec_dot;        ok; same "$home_fn"
+run "copied: coverage" "$abyss" -C "$copied" cov lines vec_dot;     ok; same "$home_cov"; has 'sum \+= a->data'
 run "copied: tui" "$abyss" -C "$copied" tui --dump --size 160x45 --keys enter; ok; has 'Disassembly'; has ' [0-9]+ │ '
 # Reading changed nothing; a run in the new place makes the report belong there, and a
 # defect found again by a binary built at home is the same finding, not a new one.
@@ -325,6 +358,25 @@ if [ -n "$riscv" ]; then
     run "riscv prof serve, no handler" "$abyss" prof record -V plain@riscv64 --ready-port "$port" --while "$send 'work 100'" -- srvd "$port" --no-handler
     has 'ended by the signal'; has 'burn'
 fi
+
+# ---- memory leaks: found when a run of the asan variant exits, with the program's own
+# exit status and output left as they are. The check needs this machine's ptrace, so it
+# is for programs built for this machine.
+cp "$here"/tests/leak/leak.c "$leaky"/
+cd "$leaky" || exit 2
+run "leak init" "$abyss" init --clang "$clang";      ok
+run "leak build" "$abyss" build -V asan --no-analyze -- sh -c 'mkdir -p {build} && $CC -O1 leak.c -o {build}/leak'
+ok; has 'indexed .*leak'
+run "leak run" "$abyss" run -V asan -- leak
+has 'exited with status 3'; has 'leak +memory-leak +dup_label +leak\.c:[0-9]+ +15 bytes in 3 objects'
+has 'memory-leak +pair .* 32 bytes in 1 object'; has 'indirect-leak +pair .* 100 bytes'; has 'done kept'; lacks 'fatal error'
+leak_id=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9]*\) *leak *memory-leak *dup_label.*/\1/p' | head -1)
+run "leak findings" "$abyss" findings --facet leak;  ok; has 'memory-leak +warning'; has 'indirect-leak'
+run "leak finding" "$abyss" finding "${leak_id:-0}"; ok; has 'allocated +[0-9]+ +dup_label +leak\.c'; has 'allocated +[0-9]+ +lose'
+# The same leaks again are the same findings; a run without leaks reports none.
+run "leak again" "$abyss" run -V asan -- leak;       has 'exited with status 3'
+run "leak once" "$abyss" query "SELECT count(DISTINCT fingerprint) FROM finding WHERE facet = 'leak'"; has '^ *3$'
+run "no leak" "$abyss" run -V asan -- leak clean;    has 'exited with status 0'; has 'done kept'; lacks 'memory-leak'
 
 # ---- riscv64 built for the RVA23 profile: the vector extension, bit manipulation and
 # the other extensions it adds to RV64GC, from the build to the profile

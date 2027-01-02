@@ -20,7 +20,7 @@ CREATE TABLE variant(
     id          INTEGER PRIMARY KEY,
     revision_id INTEGER NOT NULL REFERENCES revision(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,            -- spec as typed: plain, asan, lto@riscv64 ...
-    kind        TEXT NOT NULL,            -- plain | asan | tsan | lto
+    kind        TEXT NOT NULL,            -- plain | asan | tsan | lto | cov
     target      TEXT NOT NULL,            -- x86_64 | riscv64
     flags       TEXT NOT NULL DEFAULT '', -- flags abyss added to every compile
     built_at    INTEGER,

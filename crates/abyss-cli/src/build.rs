@@ -45,6 +45,14 @@ pub fn variant_compile_flags(spec: &VariantSpec) -> Vec<String> {
         }
         Kind::Tsan => flags.push("-fsanitize=thread".into()),
         Kind::Lto => flags.push("-flto".into()),
+        Kind::Cov => {
+            flags.push("-fprofile-instr-generate".into());
+            flags.push("-fcoverage-mapping".into());
+            // Lets the program update its counters in the file as it runs, so a run that
+            // crashes or is ended by a signal still leaves its coverage behind.
+            flags.push("-mllvm".into());
+            flags.push("-runtime-counter-relocation".into());
+        }
     }
     flags
 }
@@ -428,6 +436,7 @@ pub fn cmd_cc(mode: &str, args: &[String]) -> Result<i32> {
         match spec.kind {
             Kind::Asan => extra.push("-fsanitize=address,undefined".into()),
             Kind::Tsan => extra.push("-fsanitize=thread".into()),
+            Kind::Cov => extra.push("-fprofile-instr-generate".into()),
             Kind::Lto => {
                 extra.extend(["-flto".to_string(), "-fuse-ld=lld".to_string(), "-static".to_string()]);
                 if let (false, Some(pass)) = (probe, env("ABYSS_PASS_PLUGIN")) {

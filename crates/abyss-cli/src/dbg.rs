@@ -255,6 +255,7 @@ pub fn cmd_daemon(project: &Project, revision: Option<&str>, variant: Option<&st
             symbolizer: symbolizer(project),
             stdin: None,
             serve: None,
+            leaks: false,
         };
         (request, socket_path(project, id))
     };

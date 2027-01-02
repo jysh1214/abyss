@@ -405,6 +405,11 @@ pub fn cmd_run(project: &Project, out: &Out, args: &RunArgs) -> Result<()> {
         .collect::<Result<_>>()?;
     let cwd = std::env::current_dir()?;
     let scratch = scratch_dir(project, "run");
+    let covered = resolved.scope.kind == "cov";
+    let mut env = env;
+    if covered && !env.iter().any(|(name, _)| name == "LLVM_PROFILE_FILE") {
+        env.push(crate::cov::profile_env(&scratch));
+    }
     let request = RunRequest {
         gdb: project.config().gdb.unwrap_or_else(|| "gdb".into()),
         program: resolved.program.clone(),
@@ -419,14 +424,34 @@ pub fn cmd_run(project: &Project, out: &Out, args: &RunArgs) -> Result<()> {
         symbolizer: symbolizer(project),
         stdin: args.stdin.clone(),
         serve: args.serve.to_serve(args.timeout)?,
+        // LeakSanitizer is part of AddressSanitizer, and needs the machine's own ptrace.
+        leaks: resolved.scope.kind == "asan" && !is_foreign(&resolved.scope),
     };
     let started = now();
-    let outcome = abyss_gdb::record_run(&request).context("running under gdb")?;
+    let mut outcome = abyss_gdb::record_run(&request).context("running under gdb")?;
     let mut argv = vec![resolved.program.to_string_lossy().to_string()];
     argv.extend(args.command[1..].iter().cloned());
     let note = Some(format!("{}full output in {}", served_note(outcome.served.as_ref()), project.short(&scratch.to_string_lossy())));
     let run_id = store_run(&db, &resolved.scope, resolved.binary_id, "gdb", &argv, &cwd, started, &outcome, note)?;
-    report(project, &db, out, run_id, &resolved.scope, &outcome)
+    let coverage = if covered {
+        match crate::cov::ingest(project, &db, &resolved.scope, run_id, &resolved.real_path, &scratch) {
+            Ok(Some(totals)) => {
+                keep_sources(&db);
+                Some(totals)
+            }
+            Ok(None) => {
+                outcome.notes.push("the program wrote no coverage data (was it built through `abyss build -V cov`?)".into());
+                None
+            }
+            Err(e) => {
+                outcome.notes.push(format!("coverage of this run could not be read: {e:#}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    report(project, &db, out, run_id, &resolved.scope, &outcome, coverage.as_ref())
 }
 
 /// How a served program ended, for the first line of the report.
@@ -443,7 +468,15 @@ pub fn stopped_text(outcome: &RunOutcome) -> String {
     }
 }
 
-fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, outcome: &RunOutcome) -> Result<()> {
+fn report(
+    project: &Project,
+    db: &Db,
+    out: &Out,
+    run_id: i64,
+    scope: &Scope,
+    outcome: &RunOutcome,
+    coverage: Option<&crate::cov::Totals>,
+) -> Result<()> {
     let findings = db.query(
         "SELECT x.id, x.facet, x.rule, x.function, fl.path || ':' || x.line AS loc, x.message
          FROM finding x LEFT JOIN file fl ON fl.id = x.file_id WHERE x.run_id = ?1 ORDER BY x.id",
@@ -466,12 +499,20 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
                 "stderr_tail": outcome.stderr_tail,
                 "notes": outcome.notes,
                 "served": served_json(outcome.served.as_ref()),
+                "coverage": coverage.map(|c| serde_json::json!({
+                    "lines": c.lines, "lines_hit": c.lines_hit,
+                    "functions": c.functions, "functions_hit": c.functions_hit,
+                    "branches": c.branches, "branches_hit": c.branches_hit,
+                })),
             })
         );
         return Ok(());
     }
     let result = match outcome.status.as_str() {
-        "exited" => format!("exited with status {}", outcome.exit_code.unwrap_or(0)),
+        "exited" => match outcome.exit_code {
+            Some(code) => format!("exited with status {code}"),
+            None => "exited".to_string(),
+        },
         "signaled" => format!("killed by {}", outcome.signal.clone().unwrap_or_else(|| "a signal".into())),
         "sanitizer" => "stopped by a sanitizer report".to_string(),
         "timeout" if outcome.served.as_ref().is_some_and(|s| s.ignored_stop) => "did not stop when asked to".to_string(),
@@ -485,6 +526,9 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
     }
     for note in &outcome.notes {
         println!("  note: {note}");
+    }
+    if let Some(c) = coverage {
+        println!("  coverage: {}", c.text());
     }
     if !findings.is_empty() {
         println!("\n[findings]");
@@ -555,6 +599,9 @@ fn report(project: &Project, db: &Db, out: &Out, run_id: i64, scope: &Scope, out
     if !findings.is_empty() {
         let first = findings.rows[0][0].show();
         println!("\nnext: abyss finding {first}   (stacks and locals)");
+    }
+    if coverage.is_some() {
+        println!("\nnext: abyss cov   (by file)   |   abyss cov fn --missed   |   abyss cov lines <function or file>");
     }
     if outcome.status == "timeout" && outcome.served.is_none() {
         println!(
