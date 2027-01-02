@@ -33,10 +33,12 @@ vectors=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rvv.XXXXXX")
 checking=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-checks.XXXXXX")
 # A program whose system calls are recorded.
 calling=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-syscalls.XXXXXX")
+# Sources with the defects abyss's own checks report, and sources without.
+statics=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-static.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors" "$checking" "$calling"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors" "$checking" "$calling" "$statics"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -79,6 +81,19 @@ ok() {
     if [ "$status" -eq 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL [$current] exit status $status"; printf '%s\n' "$out" | head -15 | sed 's/^/    /'; fi
 }
 
+# is TEXT: the last output must be exactly TEXT.
+is() {
+    if [ -n "$1" ] && [ "$out" = "$1" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL [$current] expected (<) and found (>) differ in:"
+        wanted=$(mktemp) && found=$(mktemp) && printf '%s\n' "$1" > "$wanted" && printf '%s\n' "$out" > "$found"
+        diff "$wanted" "$found" | grep '^[<>]' | head -12 | sed 's/^/    /'
+        rm -f "$wanted" "$found"
+    fi
+}
+
 # same TEXT: the last output must be exactly TEXT (what the same command printed elsewhere).
 same() {
     if [ -n "$1" ] && [ "$out" = "$1" ]; then
@@ -99,7 +114,7 @@ ok; has 'ok +clang'; has 'ok +plugin'
 
 # ---- plain: compiler facts, remarks, static analysis
 run "build plain" "$abyss" build -- make -s 'BUILD={build}'
-ok; has 'indexed .*demo'; has 'static analyzer findings: 2'; has 'optimization remarks: [0-9]+'
+ok; has 'indexed .*demo'; has 'static analyzer findings: 2'; has "findings of abyss's own checks: 3"; has 'optimization remarks: [0-9]+'
 run status "$abyss" status;                          has 'plain +x86_64'
 run "fn list" "$abyss" fn list --sort findings;      has 'parse_level'; has 'vec_dot'
 run "fn show" "$abyss" fn show vec_norm
@@ -123,7 +138,11 @@ run "dec ub" "$abyss" dec parse_level;               has 'strtol\(text, &end, 10
 run query "$abyss" query 'SELECT count(*) AS n FROM src_function'; has '^ *26$'
 run schema "$abyss" schema;                          has 'finding_frame'
 run "tui frame" "$abyss" tui --dump --size 120x30;   ok; has 'Functions'; has 'vec_dot'; has 'q quit'
-run "tui finding" "$abyss" tui --dump --keys "2 enter" --size 120x40; has 'core.NullDereference'; has 'path'
+# The findings are in the order of the source: the first is one of abyss's own checks,
+# with the line it rests on; the second is the analyzer's, with its path.
+run "tui finding" "$abyss" tui --dump --keys "2 enter" --size 120x40
+has 'abyss.alloc-unchecked'; has 'note: what the finding rests on \(1 line\)'; has 'malloc is called here'
+run "tui finding path" "$abyss" tui --dump --keys "2 down enter" --size 120x40; has 'core.NullDereference'; has 'path'
 run json "$abyss" --json fn list --limit 2;          has '"more":[0-9]+'
 run "bounded" "$abyss" fn list --limit 3;            has 'more rows'
 
@@ -552,6 +571,57 @@ if [ -n "$riscv" ]; then
     ok; has 'note\(\);'; has 'return vmul_vv'; lacks 'vlenb|computed amount'
     run "rvv O0 run" "$abyss" run -V plain@riscv64 -- rvv
     has 'exited with status 0'; has 'sum=83119 half=3.75 calls=1'
+fi
+
+# ---- abyss's own static checks: a finding on every line of the sources that asks for
+# one, and on no other. The checks read what the plugin writes of each function, so this
+# is also where a plugin that no longer agrees with them shows.
+cp "$here"/tests/static/*.c "$here"/tests/static/*.cc "$statics"/
+cd "$statics" || exit 2
+build_static='mkdir -p {build} && for f in defects clean; do
+    $CC -O1 -w -c $f.c -o {build}/$f.o && $CXX -std=c++17 -O1 -w -c $f.cc -o {build}/$f.xx.o || exit 1; done'
+# "rule file:line" for every line that ends in "expect: RULE".
+static_wanted=$(grep -nE '// expect: [a-z-]+$' defects.c defects.cc clean.c clean.cc |
+    sed -E 's/^([^:]+):([0-9]+):.*expect: ([a-z-]+)$/abyss.\3 \1:\2/' | sort -u)
+# static_found VARIANT: the same for the findings of abyss's own checks in the report.
+static_found() {
+    "$abyss" -V "$1" findings --facet static --json --limit 5000 | tr '{' '\n' |
+        sed -n 's/.*"loc":"\([^"]*\)".*"rule":"\(abyss\.[^"]*\)".*/\2 \1/p' | sort -u
+}
+if [ -n "$riscv" ]; then
+    run "static init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+else
+    run "static init" "$abyss" init --clang "$clang"
+fi
+ok
+# Quick: abyss's own checks, without the clang static analyzer.
+run "static build quick" "$abyss" build --analyze quick -- sh -c "$build_static"
+ok; has 'static analyzer findings: 0'; has "findings of abyss's own checks: [1-9][0-9]+"
+run "static findings quick" static_found plain;                    is "$static_wanted"
+run "static listed" "$abyss" --wide findings --fn index_loop
+has "abyss\.array-index +warning +plain +1 +index_loop +defects\.c:[0-9]+ +the index reaches 10, outside 'a', which has 10 elements"
+static_id=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9]*\) *static *abyss\.array-index.*/\1/p' | head -1)
+run "static finding" "$abyss" finding "${static_id:-0}"
+ok; has 'rule: abyss\.array-index'; has "note +0 +index_loop +defects\.c:[0-9]+ .*'i' goes from 0 to 10 in this loop"
+run "static by file" "$abyss" findings --file clean.c;             lacks 'abyss\.'
+run "static by file" "$abyss" findings --file clean.cc;            lacks 'abyss\.'
+# In full, the analyzer runs as well, in the same compiler run: the same findings of
+# abyss's own, and the analyzer's beside them.
+run "static build full" "$abyss" build -- sh -c "rm -rf {build} && $build_static"
+ok; has 'static analyzer findings: [1-9]'; has "findings of abyss's own checks: [1-9][0-9]+"
+run "static findings full" static_found plain;                     is "$static_wanted"
+run "static analyzer beside" "$abyss" findings --fn index_constant
+has 'core\.uninitialized\.UndefReturn'; has 'abyss\.array-index'
+# Nothing is analysed when the build says so, and what was found before stays.
+run "static build off" "$abyss" build --no-analyze -- sh -c "rm -rf {build} && $build_static"
+ok; has "findings of abyss's own checks: [1-9][0-9]+"
+run "static options" "$abyss" build --analyze quick --no-analyze -- true
+has "cannot be used with"
+if [ -n "$riscv" ]; then
+    # The same sources for the other architecture: the same findings.
+    run "static build riscv" "$abyss" build -V plain@riscv64 --analyze quick -- sh -c "$build_static"
+    ok; has "findings of abyss's own checks: [1-9][0-9]+"
+    run "static findings riscv" static_found plain@riscv64;        is "$static_wanted"
 fi
 
 echo "$pass checks passed, $fail failed"

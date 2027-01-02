@@ -91,6 +91,7 @@ fn role_look(role: &str) -> (&'static str, S, &'static str) {
         "allocated" => ("+", S::Accent, "where the memory was allocated"),
         "freed" => ("-", S::Warning, "where the memory was freed"),
         "path" => (">", S::Plain, "analyzer path, in order"),
+        "note" => (">", S::Plain, "what the finding rests on"),
         "locals" => ("=", S::Dim, "local variables at the report"),
         "frame" => ("#", S::Plain, "frame that owns the stack memory"),
         _ => ("·", S::Plain, ""),
@@ -199,6 +200,8 @@ fn stack_section(d: &mut Doc, f: &Table, rows: &[Vec<Cell>], role: &str, short: 
     let unit = match (role, rows.len()) {
         ("path", 1) => "step",
         ("path", _) => "steps",
+        ("note", 1) => "line",
+        ("note", _) => "lines",
         ("locals", 1) => "value",
         ("locals", _) => "values",
         (_, 1) => "frame",

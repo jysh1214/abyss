@@ -10,6 +10,7 @@ analyzer, a profiler, a disassembler and a decompiler:
 | What the optimizer left: instruction counts, loops, inlining | clang plugin (LLVM IR), per translation unit and after LTO | no |
 | Why something was not optimized | clang optimization remarks | no |
 | Static analysis findings with their path | clang static analyzer (SARIF) | no |
+| Defects that show in the source: indexes and sizes out of bounds, conditions that decide nothing, iterators that are no longer valid, and more | abyss's own checks, on what the plugin sees of each function | no |
 | Memory errors, undefined behaviour, data races | ASan / UBSan / TSan builds run under GDB | yes |
 | Memory leaks | LeakSanitizer, at the exit of an ASan run | yes |
 | Coverage: lines, functions and branches a workload executes | clang source-based coverage, a build variant of its own | yes |

@@ -163,10 +163,61 @@ tool at the moment they matter; they are collected here so they can be read in a
   process's user-space code. A process running in an emulator cannot be sampled this
   way: `perf` would see the emulator.
 
+## Static analysis
+
+- Sources are analysed in the plain variant only, each in a compiler run beside its
+  compile. The clang static analyzer takes most of that time (SQLite, one file of
+  277,000 lines: about 170 s, where the compile takes 10 s). abyss's own checks cost
+  one more parse of the source, and then little: 1 s more for SQLite, but 8 s on top
+  of 14 s for a C++ source that includes much of LLVM, where parsing the headers is
+  most of the work. `--analyze quick` runs only those.
+- The analyzer can stop on a source before it is done: an assertion inside the
+  compiler, for one. That source then has no findings of the analyzer, and the build
+  says which it is ("the static analyzer did not finish on ..."). abyss's own checks
+  of that source are made all the same.
+- abyss's own checks are not a port of another tool. They are the checks of the table
+  in [usage.md](usage.md#static-analysis), which is short next to what a tool such as
+  cppcheck has. There is nothing yet about variables or values that are never used,
+  unreachable code, shifts, floating point, file handles, the printf family, how a
+  class is designed (a copy constructor for a class that owns memory, a virtual
+  destructor), exceptions, locks, or portability to another word size.
+- They do not look for what the clang static analyzer reports: a null pointer used, an
+  uninitialised value, a leak, a use after `free`, a double `free`, a division by
+  zero. `--analyze quick` therefore finds none of those.
+- One function at a time. The only thing known of another function is the number it
+  returns, when it is defined in the same source and returns the same number always.
+  An index that is passed in, or a buffer that is, is unknown.
+- Only local variables and parameters of integer and pointer type are followed, and
+  only while every mention of them is a read or an assignment: one whose address is
+  taken, or that a lambda may capture, is unknown from the start. Members of structs,
+  globals and the contents of arrays are not followed. Of the C++ library, the size
+  of a local `std::vector`, `std::deque` or `std::string` is followed while nothing
+  could change it unseen.
+- A loop is followed when it counts: a variable that starts at a known value, changes
+  by a fixed step in one place, and is compared with a known bound. Every other loop
+  makes what it assigns unknown, in it and after it. A `switch` does the same, and a
+  label makes everything unknown, because a `goto` can arrive there from anywhere.
+- Unsigned arithmetic that wraps around is not reported: it is defined, and meant
+  more often than not.
+- `abyss.alloc-unchecked` knows `malloc`, `calloc`, `realloc`, `aligned_alloc`,
+  `strdup` and `strndup`. A project's own allocator is taken to return memory.
+- A lambda is a function of its own. Inside it, the variables of the function around
+  it are unknown; and in a function that has a lambda in it no variable is followed,
+  because the lambda may change any of them.
+- Code nested more than 400 levels deep is left out of what is checked.
+- Measured on the ITC benchmark (Toyota ITC's static analysis benchmark for C; 602
+  lines marked as defects, 613 marked as having none), counting a defect as found when
+  something is reported on its line: the analyzer and abyss's own checks together
+  report 309 of the 602, the analyzer alone 143, abyss's own checks alone 176.
+  cppcheck 2.23 with every check enabled reports 260, and 287 together with the
+  analyzer. On the 613 lines without a defect, abyss's own checks report 14, all of
+  them `abyss.alloc-unchecked` on a `malloc` that the benchmark does not test;
+  the analyzer reports 36 and cppcheck 70. What the benchmark has and nothing here
+  looks for: concurrency, dead code, floating point, unused values, function
+  pointers called with the wrong arguments.
+
 ## Static facts
 
-- The static analyzer runs once per compile in the plain variant only, and roughly
-  doubles the build time.
 - Optimization remarks are recorded for the plain variant only, and only for compiles of
   one source into one object.
 - Struct padding is not computed for C++ classes with base classes or virtual functions.

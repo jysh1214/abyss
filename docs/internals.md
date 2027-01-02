@@ -4,10 +4,12 @@
 
 ```
 abyss build -- <your build>
-   wrapper (cc/c++ shims)      adds flags per variant, loads the plugin, runs the analyzer
+   wrapper (cc/c++ shims)      adds flags per variant, loads the plugin, analyses each source
    clang + abyss_plugin.so     one fragment (JSON lines) per translation unit
    lld   + abyss_pass.so       one fragment per LTO link
-abyss index                    ELF + DWARF + fragments + SARIF + remarks  ->  report.db
+   clang --analyze + plugin    SARIF, and the function bodies for abyss's own checks
+   abyss check-bodies          the bodies  ->  findings (JSON lines)
+abyss index                    ELF + DWARF + fragments + SARIF + findings + remarks  ->  report.db
 abyss run / prof / dbg         GDB (MI), perf, QEMU plugin                ->  report.db
 abyss fn / src / findings ...  queries                                    <-  report.db
 abyss tui                      the same queries                           <-  report.db
@@ -30,6 +32,36 @@ abyss tui                      the same queries                           <-  re
 `crates/abyss-db/src/schema.sql` is the schema, with comments; `schema_cov.sql` holds the
 coverage tables, which schema version 2 added. `abyss schema` prints the tables of a
 report. A report of version 1 is still read; a writer adds the new tables to it.
+
+**Static analysis is a compiler run of its own.** After a source has compiled, the
+wrapper runs clang on it once more with the same flags (`analyze` in
+`crates/abyss-cli/src/build.rs`): with `--analyze`, which is the clang static analyzer
+and writes `<key>.sarif`, or with `-fsyntax-only` for `abyss build --analyze quick`.
+The plugin is loaded into that run with `ABYSS_AST_OUT` set, and then writes one thing
+only: the body of every function as a tree of small JSON arrays, with the types and
+declarations it refers to (`BodyWriter` in the plugin has the format). `abyss
+check-bodies`, a process of its own again, reads the trees, runs the checks of
+`crates/abyss-check` and writes `<key>.check.jsonl`; the bodies are deleted. Nothing
+of this can cost a build: the object file exists before it begins, and each step is a
+separate process whose failure ends that step and nothing else. The plugin writes the
+bodies before the analyzer starts, so they are whole whatever becomes of the analyzer;
+an analyzer that does not finish leaves `<key>.analyzer-stopped`, and the build names
+the source.
+
+The checks themselves are two passes over a function. `flow.rs` walks the statements
+in the order they are written and keeps, for every variable it can follow, the values
+it can have: a number, the range a counted loop runs through, what a condition
+leaves. A report is made where a value the program takes is one it must not have.
+`patterns.rs` reports what is wrong as written, whatever the values. Both are abyss's
+own: written from what each defect is, with no code of cppcheck (which is under the
+GPL) or of another analyzer in them. `tests/static/` has a defect for every rule and,
+in `clean.c` and `clean.cc`, the near miss of each that must not be reported. To try
+a check on one source without a build:
+
+```sh
+ABYSS_AST_OUT=/tmp/bodies.jsonl clang -fsyntax-only -fplugin=.../abyss_plugin.so file.c
+cargo run -p abyss-check --example check -- /tmp/bodies.jsonl
+```
 
 Three things a run does besides what GDB sees:
 
@@ -88,7 +120,7 @@ UI's pane arrangement is in `~/.config/abyss/tui.json`.
 | Variant | Compile | Link |
 |---|---|---|
 | all | `-g -fno-omit-frame-pointer -fstack-size-section`, the plugin | `--build-id` |
-| `plain` | optimization record; static analyzer as a second pass | |
+| `plain` | optimization record; a second compiler run per source for the static analyzer and abyss's own checks | |
 | `asan` | `-fsanitize=address,undefined,local-bounds,nullability,vptr` and the names `--check` adds, `-fno-sanitize-trap=local-bounds -fsanitize-recover=local-bounds`, `-fno-optimize-sibling-calls` | the same `-fsanitize=`; `-fsanitize-link-c++-runtime` where the C driver links C++ objects |
 | `tsan` | `-fsanitize=thread` | `-fsanitize=thread` |
 | `lto` | `-flto` | `-flto -fuse-ld=lld -static`, the pass plugin in lld |
@@ -130,6 +162,7 @@ plugin/abyss_qemu.c       QEMU TCG plugin: instruction-count sampling with call 
 crates/abyss-db           schema, queries shared by CLI and TUI, project layout
 crates/abyss-elf          ELF, symbols, PLT, DWARF -> functions, variables, types, lines
 crates/abyss-index        binaries and fragments -> report rows
+crates/abyss-check        abyss's own static checks, on the function bodies the plugin writes
 crates/abyss-decomp       disassembler and decompiler (x86-64, RISC-V RVA23)
 crates/abyss-gdb          GDB/MI driver, recorded runs, serving of long-running programs,
                           sanitizer report parser, sessions
@@ -138,6 +171,8 @@ crates/abyss-cli          the `abyss` command
 crates/abyss-tui          terminal UI
 examples/demo             test program with deliberate defects
 tests/daemon/srvd.c       small TCP server with deliberate defects (a stand-in daemon)
+tests/static/             sources with a defect for each of abyss's own checks, and without;
+                          export.sh writes their bodies for the tests of abyss-check
 tests/e2e.sh              end-to-end checks over the demo and the stand-in daemon
 tools/riscv64-compiler-rt.sh   add riscv64 sanitizer runtimes to an LLVM install
 tools/build-portable.sh   statically linked abyss binary, base instruction set on RISC-V
@@ -259,8 +294,10 @@ abyss supports the most recent three to five LLVM release series and drops older
   version; optimizer decisions change between releases.
 
 What else changes with the LLVM version, and is only caught by the matrix: the text of
-optimization remarks and sanitizer reports, the SARIF the analyzer writes, and the code
-the optimizer produces (which is what the decompiler sees).
+optimization remarks and sanitizer reports, the SARIF the analyzer writes, the shape
+of the syntax tree that abyss's own checks read (the names of the conversions the
+compiler inserts, for one), and the code the optimizer produces (which is what the
+decompiler sees).
 
 ### Adding a version
 
@@ -302,7 +339,12 @@ server on a port of 127.0.0.1, is served, stopped and profiled, also while alrea
 running. `tests/syscalls/files.c` opens a file that is not there and one that is, with
 one thread and with two, for the probes of system calls. The programs in `tests/checks/` have one defect for each check the asan variant
 adds to AddressSanitizer and UBSan, and are built twice: as the variant is, and with
-every `--check`. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
+every `--check`. The sources in `tests/static/` are built with and without the clang
+static analyzer, and the findings of abyss's own checks are compared with the lines
+that end in `expect: RULE`, both ways. `cargo test -p abyss-check` makes the same
+comparison without a compiler, on the bodies in `crates/abyss-check/tests/data/`;
+`tests/static/export.sh <llvm-prefix>` writes those again after a change to the sources
+or to what the plugin writes. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.
 
 ### Measuring the decompiler

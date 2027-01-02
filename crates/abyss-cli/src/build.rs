@@ -2,8 +2,9 @@
 //!
 //! `abyss build -- <command>` runs the project's own build with CC/CXX (and the first
 //! PATH entry) pointing at shims that call `abyss cc`. The wrapper adds the flags a
-//! variant needs, loads the plugin, optionally runs the static analyzer on each source,
-//! and notes every link step so the produced binaries can be indexed afterwards.
+//! variant needs, loads the plugin, optionally analyses each source (the clang static
+//! analyzer, and abyss's own checks from `abyss-check`), and notes every link step so
+//! the produced binaries can be indexed afterwards.
 
 use crate::toolchain::{self, fnv_hex, Toolchain};
 use abyss_db::project::{Kind, Project, Target, VariantSpec};
@@ -236,10 +237,39 @@ fn write_shims(project: &Project) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// What static analysis a build of the plain variant does on each source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Analysis {
+    /// The clang static analyzer and abyss's own checks.
+    Full,
+    /// abyss's own checks only: one more parse of each source, and no more.
+    Quick,
+    Off,
+}
+
+impl Analysis {
+    /// How the wrapper is told, in `ABYSS_ANALYZE`.
+    fn as_env(self) -> &'static str {
+        match self {
+            Analysis::Full => "1",
+            Analysis::Quick => "quick",
+            Analysis::Off => "0",
+        }
+    }
+
+    fn from_env(value: Option<&str>) -> Analysis {
+        match value {
+            Some("1") => Analysis::Full,
+            Some("quick") => Analysis::Quick,
+            _ => Analysis::Off,
+        }
+    }
+}
+
 pub struct BuildOptions {
     pub variant: String,
     pub revision: Option<String>,
-    pub analyze: bool,
+    pub analysis: Analysis,
     /// What `--check` was given, as typed.
     pub checks: Vec<String>,
     pub command: Vec<String>,
@@ -302,7 +332,7 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
 
     let build_dir_text = build_dir.to_string_lossy().to_string();
     let command: Vec<String> = opts.command.iter().map(|a| a.replace("{build}", &build_dir_text)).collect();
-    let analyze = opts.analyze && spec.kind == Kind::Plain;
+    let analysis = if spec.kind == Kind::Plain { opts.analysis } else { Analysis::Off };
     // A build system rebuilds what changed in the sources. It does not see that the
     // flags behind the compiler wrapper are no longer the ones of the last build.
     let flags = variant_compile_flags(&spec, &checks, None).join(" ");
@@ -322,7 +352,7 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
         .env("ABYSS_CXX_REAL", &tc.clangxx)
         .env("ABYSS_PLUGIN", &plugins.plugin)
         .env("ABYSS_PASS_PLUGIN", &plugins.pass)
-        .env("ABYSS_ANALYZE", if analyze { "1" } else { "0" })
+        .env("ABYSS_ANALYZE", analysis.as_env())
         .env("ABYSS_CHECKS", checks.join(","))
         .env("ABYSS_RISCV_SYSROOT", config.riscv_sysroot.clone().unwrap_or_default())
         .env("ABYSS_RISCV_GCC", config.riscv_gcc_toolchain.clone().unwrap_or_default())
@@ -465,6 +495,17 @@ pub fn record_build(
     }
     if spec.kind == Kind::Plain {
         text.push_str(&format!("  static analyzer findings: {}\n", facts.static_findings));
+        text.push_str(&format!("  findings of abyss's own checks: {}\n", facts.check_findings));
+        if let Some(first) = facts.analyzer_stopped.first() {
+            let more = match facts.analyzer_stopped.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            text.push_str(&format!(
+                "  warning: the static analyzer did not finish on {}{more}, and has no findings there\n",
+                project.short(first)
+            ));
+        }
     }
     for skipped in facts.skipped.iter().take(5) {
         text.push_str(&format!("  warning: {skipped}\n"));
@@ -651,10 +692,11 @@ pub fn cmd_cc(mode: &str, args: &[String]) -> Result<i32> {
         return Ok(code);
     }
 
-    if compiles && env("ABYSS_ANALYZE").as_deref() == Some("1") {
+    let analysis = Analysis::from_env(env("ABYSS_ANALYZE").as_deref());
+    if compiles && analysis != Analysis::Off {
         if let Some(dir) = &fragments {
             for source in &inv.sources {
-                analyze(&real, args, &targets, source, &inv, dir);
+                analyze(&real, args, &targets, source, &inv, dir, plugin.as_deref(), analysis);
             }
         }
     }
@@ -675,10 +717,13 @@ fn run(real: &str, args: &[String], extra: &[String]) -> Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
-/// Run the clang static analyzer on one source with the flags of its compile, writing
-/// SARIF into the fragment directory. Failures are ignored: the build must not depend
-/// on the analyzer.
-fn analyze(real: &str, args: &[String], targets: &[String], source: &str, inv: &Invocation, dir: &Path) {
+/// Analyse one source with the flags of its compile, in a compiler run of its own: the
+/// clang static analyzer, which writes SARIF into the fragment directory, and abyss's own
+/// checks, for which the plugin writes the bodies of the functions in the same run.
+/// Failures are ignored: the build must not depend on any of it, and the object file
+/// was made before this began.
+#[allow(clippy::too_many_arguments)]
+fn analyze(real: &str, args: &[String], targets: &[String], source: &str, inv: &Invocation, dir: &Path, plugin: Option<&str>, analysis: Analysis) {
     let mut filtered: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -700,16 +745,66 @@ fn analyze(real: &str, args: &[String], targets: &[String], source: &str, inv: &
         }
         i += 1;
     }
+    // Without the plugin there is nothing for abyss's own checks to read.
+    if analysis == Analysis::Quick && plugin.is_none() {
+        return;
+    }
     let key = format!("{}|{}", absolute(source), inv.output.as_deref().map(absolute).unwrap_or_default());
-    let out = dir.join(format!("{}.sarif", fnv_hex(key.as_bytes())));
-    let _ = Command::new(real)
-        .args(&filtered)
-        .args(targets)
-        .args(["--analyze", "--analyzer-output", "sarif", "-o"])
-        .arg(&out)
+    let stem = dir.join(fnv_hex(key.as_bytes()));
+    let bodies = stem.with_extension("bodies.jsonl");
+    let _ = std::fs::remove_file(&bodies);
+    let mut command = Command::new(real);
+    // A compiler that stops here has nothing to say that anyone will read: no files of
+    // its own about it in the temporary directory.
+    command.args(&filtered).args(targets).arg("-fno-crash-diagnostics");
+    if let Some(plugin) = plugin {
+        // With this variable set the plugin writes the bodies, and only them.
+        command.arg(format!("-fplugin={plugin}")).env("ABYSS_AST_OUT", &bodies);
+    }
+    let sarif = stem.with_extension("sarif");
+    match analysis {
+        Analysis::Full => command.args(["--analyze", "--analyzer-output", "sarif", "-o"]).arg(&sarif),
+        _ => command.arg("-fsyntax-only"),
+    };
+    let finished = command.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success());
+    if analysis == Analysis::Full {
+        // An analyzer that did not finish found nothing, which is not the same as
+        // finding that there is nothing: the report says which sources those are.
+        let stopped = stem.with_extension("analyzer-stopped");
+        if finished {
+            let _ = std::fs::remove_file(&stopped);
+        } else {
+            let _ = std::fs::remove_file(&sarif);
+            let _ = std::fs::write(&stopped, absolute(source));
+        }
+    }
+    // The plugin writes the bodies before the analyzer starts: they are whole whatever
+    // became of the analyzer.
+    if plugin.is_some() && bodies.exists() {
+        check_bodies(&bodies, &stem.with_extension("check.jsonl"));
+    }
+    let _ = std::fs::remove_file(&bodies);
+}
+
+/// Run abyss's own checks on the bodies the plugin wrote, in a process of their own:
+/// whatever happens to it, the build goes on.
+fn check_bodies(bodies: &Path, out: &Path) {
+    let Ok(abyss) = std::env::current_exe() else { return };
+    let _ = Command::new(abyss)
+        .arg("check-bodies")
+        .arg(bodies)
+        .arg(out)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// `abyss check-bodies <bodies> <out>`: what [`check_bodies`] runs.
+pub fn cmd_check_bodies(bodies: &Path, out: &Path) -> Result<i32> {
+    let checked = abyss_check::check_file(bodies)?;
+    abyss_check::write_findings(out, &checked)?;
+    Ok(0)
 }
 
 #[cfg(test)]

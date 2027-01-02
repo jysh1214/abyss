@@ -63,12 +63,71 @@ abyss build -V asan -- sh -c 'cmake -S . -B {build} -G Ninja && cmake --build {b
   `conftest`) get the variant's flags but are not recorded.
 - Everything is compiled with the clang given to `abyss init`, whatever the project
   normally uses. Code that only builds with GCC has to build with clang first.
-- The plain variant also runs the static analyzer on every source, which roughly doubles
-  the build time. `--no-analyze` skips it.
+- The plain variant also analyses every source, in a compiler run of its own beside
+  the one that makes the object file: the clang static analyzer and abyss's own checks
+  (see [Static analysis](#static-analysis)). `--analyze quick` leaves the analyzer
+  out, `--no-analyze` skips both.
 - `abyss index <elf>` indexes a binary built some other way, by any toolchain. It gets
   symbols, debug info, disassembly, runs and profiles, but no compiler facts.
 
 What each variant adds to every compile is shown by `abyss status`.
+
+## Static analysis
+
+A build of the plain variant also analyses every source, in two ways:
+
+| | Finds | Costs |
+|---|---|---|
+| The clang static analyzer | What goes wrong along a path through a function: a null pointer used, a value used before it has one, memory leaked or used after it was freed, a division by zero | Most of the time of the analysis: it follows the paths one by one |
+| abyss's own checks | What is wrong where it stands, given the values the code itself sets: the rules below | One more parse of the source, and very little after that |
+
+```sh
+abyss build -- make BUILD={build}                    # both (--analyze full, the default)
+abyss build --analyze quick -- make BUILD={build}    # abyss's own checks only
+abyss build --no-analyze -- make BUILD={build}       # neither (--analyze off)
+
+abyss findings --facet static                        # what they found
+abyss finding 12                                     # one of them, with what it rests on
+```
+
+Both kinds are findings of the `static` facet. The analyzer's rules have its names
+(`core.NullDereference`); abyss's own begin with `abyss.`:
+
+| Rule | Severity | Reports |
+|---|---|---|
+| `abyss.array-index` | warning | An index outside an array whose size its type gives: a number, a variable the code gave a value, the values a counted loop runs through, what a function of the same file always returns |
+| `abyss.buffer-size` | warning | An access past the end of memory from `malloc`, `calloc` or `realloc` of a size the code gives, or through a pointer that was moved off its array; `memcpy`, `memset`, `strcpy`, `strncpy`, `snprintf`, `fgets`, `fread`, `read` and their like given more bytes than the buffer has |
+| `abyss.container-index` | warning | `v[i]` or `v.at(i)` outside a `std::vector`, `std::deque`, `std::string` or `std::array` whose size is known at that point; a loop that runs while `i <= v.size()` and uses `v[i]` |
+| `abyss.iterator-invalid` | warning | An iterator used again after `erase` was given it; a vector, deque or string whose size is changed inside a range-`for` over it |
+| `abyss.int-overflow` | warning | Signed arithmetic on values the code gives, with a result the type cannot hold |
+| `abyss.conversion-loss` | warning, note | A value the program computed, converted where nobody wrote a cast to a type too small for it. To an unsigned type, where the low bits are kept by definition, it is a note |
+| `abyss.null-test-after-use` | warning | A pointer tested for null after memory was reached through it: the test is not needed, or the use before it can crash |
+| `abyss.realloc-lost` | warning | `p = realloc(p, n)` where `p` is the one pointer to the block: when it fails, the block can no longer be freed |
+| `abyss.scanf-width` | warning | `%s` or `%[` without a width in a `scanf`, `fscanf` or `sscanf` format |
+| `abyss.duplicate-condition` | warning | The condition of an earlier branch again in an `if` ... `else if` chain |
+| `abyss.condition-known` | warning, note | A condition the conditions around it have settled. One that is never true is a warning; one that is always true, and so adds nothing, is a note |
+| `abyss.member-uninit` | note | A constructor that gives a member of a built-in type no value |
+| `abyss.alloc-unchecked` | note | Memory used as it came from `malloc`, `calloc`, `realloc` or `strdup`, with no test for null before |
+| `abyss.unsigned-compare` | note | `u < 0` or `u >= 0` where `u` is unsigned |
+| `abyss.duplicate-branch` | note | An `if` whose two branches do the same |
+| `abyss.same-operands` | note | One expression on both sides of `&&`, `\|\|`, `&`, `\|`, `^`, `-`, `/` or `%` |
+
+- A warning is a defect; a note is something doubtful that may be meant.
+- A finding is about a value the program does take. Where the code does not say what a
+  variable holds, nothing is said about it: an index that comes from a parameter is
+  not reported as "possibly out of bounds". `a[i]` in `for (i = 0; i <= 10; i++)` is
+  reported for an `a` of ten elements, with the loop as what the finding rests on;
+  when the loop can be left early, the message says so.
+- A function defined in a header is looked at in every source that includes it and
+  reported once. Code in system headers is not looked at.
+- The rules about how code is written leave out what a macro expands to and what a
+  template was instantiated to, which is written that way for all its uses:
+  `abyss.condition-known`, `abyss.duplicate-condition`, `abyss.duplicate-branch`,
+  `abyss.same-operands`, `abyss.unsigned-compare` and `abyss.conversion-loss`. A null
+  test that a macro makes (`assert(p)`) is not an `abyss.null-test-after-use`.
+- The checks see the program as this build compiles it, with its real types and sizes,
+  for the target of the variant. Code that a `#if` leaves out is not seen.
+- A build that is not analysed keeps the findings of the last one that was.
 
 ## Running a workload on a variant
 
@@ -368,7 +427,7 @@ Every listing is bounded (`--limit`, `--offset`) and says how many rows it left 
 | `fn show <fn>` | everything known about one function |
 | `src <file:line>` | everything known about one source line, across variants |
 | `what <0xaddr>` | function, line and inlined-from chain of an address |
-| `findings [--facet f] [--fn f] [--file f]`, `finding <id>` | defects from every source, with stacks and locals |
+| `findings [--facet f] [--fn f] [--file f]`, `finding <id>` | defects from every source, with stacks and locals, or with the lines a static finding rests on |
 | `cov`, `cov fn [--missed]`, `cov lines <fn or file> [--missed]` | what the runs of the cov variant executed |
 | `remarks [--fn f] [--kind missed] [--pass p]` | what the optimizer did, and what it could not do and why |
 | `records`, `record <name>`, `globals` | struct layouts and padding, globals |

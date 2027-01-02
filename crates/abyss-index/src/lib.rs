@@ -252,7 +252,12 @@ pub struct FactStats {
     pub loops: usize,
     pub remarks: usize,
     pub missed_remarks: usize,
+    /// Findings of the clang static analyzer.
     pub static_findings: usize,
+    /// Findings of abyss's own checks.
+    pub check_findings: usize,
+    /// Sources the clang static analyzer started on and did not finish.
+    pub analyzer_stopped: Vec<String>,
     pub skipped: Vec<String>,
 }
 
@@ -276,6 +281,8 @@ pub fn ingest_variant_facts(db: &Db, variant_id: i64, dir: &Path) -> Result<Fact
     let mut stats = FactStats::default();
     let mut jsonl = Vec::new();
     let mut sarif = Vec::new();
+    let mut checks = Vec::new();
+    let mut stopped = Vec::new();
     let mut yaml = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -285,6 +292,10 @@ pub fn ingest_variant_facts(db: &Db, variant_id: i64, dir: &Path) -> Result<Fact
                 jsonl.push(path);
             } else if name.ends_with(".sarif") {
                 sarif.push(path);
+            } else if name.ends_with(".check.jsonl") {
+                checks.push(path);
+            } else if name.ends_with(".analyzer-stopped") {
+                stopped.push(path);
             } else if name.ends_with(".opt.yaml") {
                 yaml.push(path);
             }
@@ -292,6 +303,8 @@ pub fn ingest_variant_facts(db: &Db, variant_id: i64, dir: &Path) -> Result<Fact
     }
     jsonl.sort();
     sarif.sort();
+    checks.sort();
+    stopped.sort();
     yaml.sort();
 
     let tx = db.conn.unchecked_transaction()?;
@@ -599,6 +612,63 @@ pub fn ingest_variant_facts(db: &Db, variant_id: i64, dir: &Path) -> Result<Fact
             }
         }
     }
+
+    // Sources on which the static analyzer did not finish: it has no findings for
+    // them, and the count above does not say why.
+    for path in &stopped {
+        if let Ok(source) = std::fs::read_to_string(path) {
+            stats.analyzer_stopped.push(source.trim().to_string());
+        }
+    }
+
+    // abyss's own checks: static findings as well, told apart by their rule, which
+    // begins with `abyss.`. A function in a header is checked in every unit that
+    // includes it, and is reported once.
+    for path in &checks {
+        let checked = match abyss_check::read_findings(path) {
+            Ok(checked) => checked,
+            Err(e) => {
+                stats.skipped.push(format!("{e:#}"));
+                continue;
+            }
+        };
+        for problem in checked.problems.iter().take(2) {
+            stats.skipped.push(format!("not checked: {problem}"));
+        }
+        for found in checked.findings {
+            if !seen_findings.insert(format!("{}|{}|{}|{}", found.rule, found.file, found.line, found.col)) {
+                continue;
+            }
+            let function = Some(found.function.clone()).filter(|name| !name.is_empty());
+            let frames = found
+                .notes
+                .iter()
+                .map(|note| NewFrame {
+                    stack: "note".into(),
+                    function: function.clone(),
+                    file: Some(found.file.clone()),
+                    line: Some(i64::from(note.line)),
+                    note: Some(note.text.clone()),
+                    ..Default::default()
+                })
+                .collect();
+            db.add_finding(&NewFinding {
+                facet: "static".into(),
+                rule: found.rule,
+                severity: found.severity,
+                message: found.message,
+                file: Some(found.file),
+                line: Some(i64::from(found.line)),
+                col: Some(i64::from(found.col)),
+                function,
+                variant_id: Some(variant_id),
+                run_id: None,
+                detail: None,
+                frames,
+            })?;
+            stats.check_findings += 1;
+        }
+    }
     Ok(stats)
 }
 
@@ -726,5 +796,49 @@ mod tests {
     fn decodes_file_uris() {
         assert_eq!(uri_to_path("file:///a/b%20c/d.c"), "/a/b c/d.c");
         assert_eq!(uri_to_path("/plain/./x.c"), "/plain/x.c");
+    }
+
+    #[test]
+    fn the_findings_of_abyss_own_checks_are_static_findings_with_their_notes() {
+        let dir = std::env::temp_dir().join(format!("abyss-index-checks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let finding = |line: u32| abyss_check::Finding {
+            rule: "abyss.array-index".into(),
+            severity: "warning".into(),
+            file: "/src/a.c".into(),
+            line,
+            col: 7,
+            function: "fill".into(),
+            message: "the index reaches 10, outside 'a', which has 10 elements".into(),
+            notes: vec![abyss_check::Note { line: line - 1, text: "'i' goes from 0 to 10 in this loop".into() }],
+        };
+        // A function in a header is found by every source that includes it.
+        let one = abyss_check::Checked { findings: vec![finding(12), finding(40)], functions: 3, problems: vec![] };
+        let other = abyss_check::Checked { findings: vec![finding(40)], functions: 2, problems: vec!["odd: not read".into()] };
+        abyss_check::write_findings(&dir.join("aaaa.check.jsonl"), &one).unwrap();
+        abyss_check::write_findings(&dir.join("bbbb.check.jsonl"), &other).unwrap();
+        // One that was cut short is passed over, and said to be.
+        std::fs::write(dir.join("cccc.check.jsonl"), "{\"k\":\"finding\"").unwrap();
+        std::fs::write(dir.join("dddd.analyzer-stopped"), "/src/big.c\n").unwrap();
+
+        let db = Db::open_in_memory().unwrap();
+        let rev = db.ensure_revision("r1").unwrap();
+        let variant = db.ensure_variant(rev, "plain", "plain", "x86_64", "-g").unwrap();
+        let stats = ingest_variant_facts(&db, variant, &dir).unwrap();
+        assert_eq!((stats.check_findings, stats.static_findings), (2, 0));
+        assert_eq!(stats.analyzer_stopped, ["/src/big.c"]);
+        assert!(stats.skipped.iter().any(|s| s.contains("not checked: odd")), "{:?}", stats.skipped);
+        assert!(stats.skipped.iter().any(|s| s.contains("cccc.check.jsonl")), "{:?}", stats.skipped);
+        let count = |sql: &str| db.scalar_text(sql, &[]).unwrap().unwrap();
+        assert_eq!(count("SELECT count(*) || '' FROM finding WHERE facet = 'static' AND rule = 'abyss.array-index'"), "2");
+        assert_eq!(count("SELECT function || ':' || line || ':' || col FROM finding ORDER BY line LIMIT 1"), "fill:12:7");
+        assert_eq!(count("SELECT count(*) || '' FROM finding_frame WHERE stack = 'note' AND note LIKE '%goes from 0 to 10%'"), "2");
+
+        // Read again, they are there once.
+        let again = ingest_variant_facts(&db, variant, &dir).unwrap();
+        assert_eq!(again.check_findings, 2);
+        assert_eq!(count("SELECT count(*) || '' FROM finding"), "2");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

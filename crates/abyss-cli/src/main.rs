@@ -34,8 +34,11 @@ first PATH entry point at a compiler wrapper that adds the variant's flags.
   abyss build -- make CC=cc CXX=c++
 - Everything is compiled with the clang given to `abyss init`, whatever the project
   normally uses.
-- The plain variant also runs the static analyzer on every source, which roughly doubles
-  the build time; --no-analyze skips it.
+- The plain variant also analyses every source, in a compiler run beside its compile:
+    --analyze full    the clang static analyzer and abyss's own checks (the default)
+    --analyze quick   abyss's own checks only: one more parse of each source
+    --analyze off     neither; --no-analyze is the same
+  What they find is listed by `abyss findings --facet static`.
 - The asan variant is AddressSanitizer and UBSan's `undefined` checks, and also: an
   access outside an object that lands in the one next to it (local-bounds), null where
   the code says _Nonnull (nullability), a C++ object used as a type it is not (vptr;
@@ -186,8 +189,11 @@ enum Cmd {
     /// Run a build command through the compiler wrapper and index the result
     #[command(after_help = BUILD_HELP)]
     Build {
-        /// Skip the static analyzer (plain variant only runs it)
-        #[arg(long)]
+        /// Static analysis of each source, in the plain variant: full, quick (abyss's own checks only) or off
+        #[arg(long, value_name = "MODE", default_value = "full", value_parser = ["full", "quick", "off"])]
+        analyze: String,
+        /// The same as --analyze off
+        #[arg(long, conflicts_with = "analyze")]
         no_analyze: bool,
         /// A check to add to the asan variant; the names are listed below
         #[arg(long = "check", value_name = "NAME")]
@@ -204,6 +210,9 @@ enum Cmd {
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Run abyss's own checks on function bodies the plugin wrote (used by the wrapper)
+    #[command(hide = true)]
+    CheckBodies { bodies: PathBuf, out: PathBuf },
     /// Index ELF files that were not built through `abyss build` (any toolchain)
     Index {
         #[arg(required = true)]
@@ -601,6 +610,9 @@ fn dispatch(cli: Cli) -> Result<i32> {
     if let Cmd::Cc { mode, args } = cmd {
         return build::cmd_cc(mode, args);
     }
+    if let Cmd::CheckBodies { bodies, out } = cmd {
+        return build::cmd_check_bodies(bodies, out);
+    }
     let project = match cmd {
         Cmd::Init(_) | Cmd::Build { .. } | Cmd::Index { .. } => Project::find_or_create(cli.dir.as_deref())?,
         _ => Project::find(cli.dir.as_deref())?,
@@ -611,12 +623,16 @@ fn dispatch(cli: Cli) -> Result<i32> {
 
     let Some(cmd) = cli.cmd else { return Ok(2) };
     match cmd {
-        Cmd::Cc { .. } => unreachable!(),
+        Cmd::Cc { .. } | Cmd::CheckBodies { .. } => unreachable!(),
         Cmd::Init(args) => init(&project, args)?,
         Cmd::Doctor => doctor(&project)?,
-        Cmd::Build { no_analyze, check, command } => {
-            let opts =
-                build::BuildOptions { variant, revision: cli.rev.clone(), analyze: !no_analyze, checks: check, command };
+        Cmd::Build { analyze, no_analyze, check, command } => {
+            let analysis = match (no_analyze, analyze.as_str()) {
+                (true, _) | (_, "off") => build::Analysis::Off,
+                (_, "quick") => build::Analysis::Quick,
+                _ => build::Analysis::Full,
+            };
+            let opts = build::BuildOptions { variant, revision: cli.rev.clone(), analysis, checks: check, command };
             return build::cmd_build(&project, &opts);
         }
         Cmd::Index { files } => build::cmd_index(&project, &variant, cli.rev.as_deref(), &files)?,

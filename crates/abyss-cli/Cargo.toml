@@ -8,6 +8,7 @@ name = "abyss"
 path = "src/main.rs"
 
 [dependencies]
+abyss-check = { version = "0.1.0", path = "../abyss-check" }
 abyss-db = { version = "0.1.0", path = "../abyss-db" }
 abyss-decomp = { version = "0.1.0", path = "../abyss-decomp" }
 abyss-elf = { version = "0.1.0", path = "../abyss-elf" }
