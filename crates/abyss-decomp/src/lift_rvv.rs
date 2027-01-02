@@ -162,6 +162,116 @@ fn type_name(z: u16) -> String {
     }
 }
 
+pub(crate) const GROUP: &str = "__vgroup";
+pub(crate) const PART: &str = "__vpart";
+/// One field of what a segment load read, and the fields a segment store writes.
+const FIELD: &str = "__vfield";
+const FIELDS: &str = "__vfields";
+
+/// The value of the group of `n` registers that starts at register `first`. Each
+/// register is a location of its own: the group is put together from them here, and
+/// `join_groups` takes that apart again where the registers hold one group value.
+fn group(l: &mut Lifter, first: u8, n: u8) -> V {
+    let base = l.get(LOC_XREG + first as u32);
+    if n <= 1 || first as u32 + n as u32 > 32 {
+        return base;
+    }
+    let mut parts = vec![base];
+    for k in 1..n as u32 {
+        parts.push(l.get(LOC_XREG + first as u32 + k));
+    }
+    l.intrin(GROUP, Ty::VScal, &parts)
+}
+
+/// Write the group of `n` registers that starts at `first`: the first register stands
+/// for the group, each of the others holds its part of it.
+fn set_group(l: &mut Lifter, first: u8, n: u8, r: V) {
+    l.set(LOC_XREG + first as u32, r);
+    if first as u32 + n as u32 > 32 {
+        return;
+    }
+    for k in 1..n as u32 {
+        let idx = l.c(Ty::I64, k as u64);
+        let part = l.intrin(PART, Ty::VScal, &[r, idx]);
+        l.set(LOC_XREG + first as u32 + k, part);
+    }
+}
+
+/// After SSA construction: a group read from registers that all hold their part of
+/// one group value is that value.
+pub(crate) fn join_groups(f: &mut Func) -> bool {
+    let (Some(group), part) = (
+        f.strs.iter().position(|s| s == GROUP).map(|k| k as u32),
+        f.strs.iter().position(|s| s == PART).map(|k| k as u32),
+    ) else {
+        return false;
+    };
+    // Block of each phi, to tell phis of one join from phis of different ones.
+    let mut phi_block: std::collections::HashMap<V, usize> = std::collections::HashMap::new();
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for &v in &b.insts {
+            if f.op(v) == Op::Phi {
+                phi_block.insert(v, bi);
+            }
+        }
+    }
+    // Is `m` part `k` of the group `b` stands for?
+    fn fits(
+        f: &Func,
+        part: Option<u32>,
+        phi_block: &std::collections::HashMap<V, usize>,
+        b: V,
+        m: V,
+        k: u64,
+        seen: &mut Vec<(V, V)>,
+    ) -> bool {
+        let (b, m) = (f.res_ro(b), f.res_ro(m));
+        match (f.op(b), f.op(m)) {
+            (_, Op::Intrin(n)) if Some(n) == part => {
+                f.res_ro(f.arg(m, 0)) == b && f.cst(f.arg(m, 1)) == Some(k)
+            }
+            // Registers nobody wrote: the group as the caller, or a call, left it.
+            (Op::Init(x), Op::Init(y)) | (Op::Clobber(x), Op::Clobber(y)) => y as u64 == x as u64 + k,
+            (Op::Undef, Op::Undef) => true,
+            (Op::Phi, Op::Phi) => {
+                if seen.contains(&(b, m)) {
+                    return true;
+                }
+                if phi_block.get(&b) != phi_block.get(&m) || f.args(b).len() != f.args(m).len() || seen.len() > 64 {
+                    return false;
+                }
+                seen.push((b, m));
+                let (xs, ys) = (f.args(b).to_vec(), f.args(m).to_vec());
+                xs.iter().zip(ys.iter()).all(|(&x, &y)| {
+                    x != NOV && y != NOV && fits(f, part, phi_block, x, y, k, seen)
+                })
+            }
+            _ => false,
+        }
+    }
+    let mut joined = false;
+    let all: Vec<V> = f.blocks.iter().flat_map(|b| b.insts.iter().copied()).collect();
+    for v in all {
+        if f.op(v) != Op::Intrin(group) || f.fwd[v as usize] != v {
+            continue;
+        }
+        let args = f.args(v).to_vec();
+        let whole = args[1..]
+            .iter()
+            .enumerate()
+            .all(|(k, &m)| fits(f, part, &phi_block, args[0], m, k as u64 + 1, &mut Vec::new()));
+        if whole {
+            let b = f.res_ro(args[0]);
+            f.replace(v, b);
+            joined = true;
+        }
+    }
+    if joined {
+        f.compact();
+    }
+    joined
+}
+
 pub(crate) fn lift_vector(l: &mut Lifter, i: &RvInsn) -> Option<Option<V>> {
     let v = rvv::decode(i.raw)?;
     let mut name = v.name.replace('.', "_");
@@ -214,6 +324,21 @@ pub(crate) fn lift_vector(l: &mut Lifter, i: &RvInsn) -> Option<Option<V>> {
         Some(z) => z & 0x40 == 0 || (v.masked() && z & 0x80 == 0),
         None => l.rvv_keep,
     };
+    // How many registers each operand is. Without the type setting that is not
+    // known: each is taken to be one, and the function gets a warning if that can
+    // matter.
+    let sizes = match l.rvv_type {
+        Some(z) => rvv::group_sizes(&v, z),
+        None => {
+            l.rvv_blind = true;
+            rvv::Sizes {
+                dst: 1,
+                args: vec![1; v.args.len()],
+                fields: 1,
+            }
+        }
+    };
+    let (dst_n, arg_n, fields) = (sizes.dst, sizes.args, sizes.fields.max(1));
     // The destination as it was, where the instruction or the type setting keeps
     // part of it.
     let old = match v.dst {
@@ -221,14 +346,23 @@ pub(crate) fn lift_vector(l: &mut Lifter, i: &RvInsn) -> Option<Option<V>> {
         _ => None,
     };
     if let Some(n) = old {
-        args.push(l.get(LOC_XREG + n as u32));
+        args.push(group(l, n, dst_n));
         if !v.reads_dst {
             name.push_str("_keep");
         }
     }
-    for a in &v.args {
+    for (k, a) in v.args.iter().enumerate() {
         args.push(match a {
-            VArg::V(n) => l.get(LOC_XREG + *n as u32),
+            // What a segment store writes: its fields, one group after the other.
+            VArg::V(n) if k == 0 && v.kind == VKind::Store && fields > 1 => {
+                let each = arg_n[k] / fields;
+                let mut parts = Vec::new();
+                for f in 0..fields {
+                    parts.push(group(l, *n + f * each, each));
+                }
+                l.intrin(FIELDS, Ty::VScal, &parts)
+            }
+            VArg::V(n) => group(l, *n, arg_n[k]),
             VArg::X(0) => l.c(Ty::I64, 0),
             VArg::X(n) | VArg::Mem(n) => l.get(*n as u32),
             VArg::F(n) => l.get(LOC_FREG + *n as u32),
@@ -250,7 +384,17 @@ pub(crate) fn lift_vector(l: &mut Lifter, i: &RvInsn) -> Option<Option<V>> {
         (VKind::Load, Some(VArg::V(n))) => {
             // Reads memory: keeps its place among the stores.
             let r = l.intrin_se(&name, Ty::VScal, &args);
-            l.set(LOC_XREG + n as u32, r);
+            if fields > 1 {
+                // A segment load: each field is a group of its own.
+                let each = dst_n / fields;
+                for f in 0..fields {
+                    let idx = l.c(Ty::I64, f as u64);
+                    let field = l.intrin(FIELD, Ty::VScal, &[r, idx]);
+                    set_group(l, n + f * each, each, field);
+                }
+            } else {
+                set_group(l, n, dst_n, r);
+            }
             if v.sets_vl {
                 // The load stops at the first element it cannot read.
                 let vl = l.intrin("__vl_after", Ty::I64, &[r]);
@@ -259,7 +403,7 @@ pub(crate) fn lift_vector(l: &mut Lifter, i: &RvInsn) -> Option<Option<V>> {
         }
         (_, Some(VArg::V(n))) => {
             let r = l.intrin(&name, Ty::VScal, &args);
-            l.set(LOC_XREG + n as u32, r);
+            set_group(l, n, dst_n, r);
         }
         (_, Some(VArg::X(n))) => {
             let r = l.intrin(&name, Ty::I64, &args);

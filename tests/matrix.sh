@@ -15,6 +15,11 @@ set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 abyss=${ABYSS:-$here/target/debug/abyss}
+# Without ABYSS the binary tested is the one cargo builds from the sources as they are:
+# one left over from an earlier build would pass or fail for code that is not there.
+if [ -z "${ABYSS:-}" ]; then
+    (cd "$here" && cargo build -q -p abyss-cli) || { echo "cargo build -p abyss-cli failed"; exit 2; }
+fi
 [ -x "$abyss" ] || { echo "no abyss binary at $abyss (cargo build -p abyss-cli)"; exit 2; }
 # shellcheck disable=SC2086
 [ $# -gt 0 ] || set -- ${ABYSS_LLVM_PREFIXES:-}

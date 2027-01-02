@@ -56,12 +56,17 @@ tool at the moment they matter; they are collected here so they can be read in a
   pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
   running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.
 - Cross-building for x86-64 from a RISC-V host is not supported.
-- The disassembler and decompiler know RV64GC (I, M, A, F, D, C, Zicsr, Zifencei) and
-  the vector extension V. A program built for more than that, such as the
-  bit-manipulation extensions (Zba, Zbb, Zbs), Zicond or Zcb of the RVA22 and RVA23
-  profiles, still gets indexed, run and profiled, but those instructions appear as raw
+- The disassembler and decompiler know what the RVA23 profile requires of a program
+  (`-march=rva23u64`): RV64GC, the vector extension V with Zvbb, bit manipulation
+  (Zba, Zbb, Zbs), Zicond, Zcb, Zfa, Zfhmin, the cache-block and hint extensions,
+  Zawrs, Zimop and Zcmop. Not the extensions the profile leaves optional (vector
+  cryptography, Zbc, Zfh, Zvfh, Zacas, Zabha) nor vendor extensions: a program that
+  uses one still gets indexed, run and profiled, but those instructions appear as raw
   words in the disassembly and as `__asm` in pseudo-C, and pseudo-C does not follow the
   code behind such an instruction: it shows what other jumps reach.
+- Running a riscv64 program needs an emulator that knows the extensions the program
+  uses. QEMU 11 does for RVA23 with its default CPU; an older one may need a model
+  named in the environment (`QEMU_CPU=max`).
 
 ## Profiles
 
@@ -121,9 +126,16 @@ tool at the moment they matter; they are collected here so they can be read in a
   - RISC-V: the element type is not tracked. It is in the name of the `vsetvli` that
     set it (`vsetvli_e8_m1_ta_ma(n)`), and the operations take the `vl` that returned.
     `_keep` after a name means the type setting keeps part of the destination (`tu`,
-    `mu`): the first argument is the destination as it was. An instruction on a
-    register group (LMUL above 1) is shown as working on the group's first register; a
-    warning says so when the function also names another register of such a group.
+    `mu`): the first argument is the destination as it was.
+  - RISC-V: a register group (LMUL above 1) is one value, named by its first register.
+    A register of a group used on its own is `__vpart(v, 1)`, a group made of
+    registers that were written one by one is `__vgroup(a, b)`, a field of a segment
+    load is `__vfield(v, 1)`. The first register of a group used on its own is shown
+    as the group. Where the type setting is not known (behind a call, or where two
+    ways into a block disagree) every operand is taken to be one register, with a
+    warning if the function's registers make that matter.
+  - RISC-V: half-precision values are only loaded, stored and converted; they are
+    shown as their 16 bits (`__half_to_float(x)`).
 - Any other instruction without semantics here appears as `__asm("...")` with the
   registers it reads and writes, and a warning. Over the binaries the decompiler is
   measured on (2.0 million instructions; docs/internals.md, "Measuring the

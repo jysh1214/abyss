@@ -190,3 +190,104 @@ fn riscv_vector_result_takes_the_old_destination_only_where_it_is_kept() {
     // v8 and v0 come from the caller, and the output says so.
     assert!(d.warnings.iter().any(|w| w.contains("reads register v8")), "{:?}", d.warnings);
 }
+
+const RV_PART: &[u8] = &[
+    0xd7, 0x75, 0x15, 0x0d, 0x07, 0x64, 0x06, 0x02, 0x57, 0xf0, 0x05, 0x0d, 0xa7, 0xe4, 0x06,
+    0x02, 0x82, 0x80,
+];
+const RV_GRP: &[u8] = &[
+    0xd7, 0x75, 0x05, 0x0d, 0x07, 0x64, 0x06, 0x02, 0x87, 0xe4, 0x06, 0x02, 0x57, 0xf0, 0x15,
+    0x0d, 0x27, 0x64, 0x07, 0x02, 0x82, 0x80,
+];
+const RV_ACC: &[u8] = &[
+    0xd7, 0x76, 0x10, 0x0d, 0x57, 0x34, 0x00, 0x5e, 0xd7, 0xf6, 0x15, 0x0d, 0x07, 0x65, 0x05,
+    0x02, 0x57, 0x04, 0x85, 0x02, 0x95, 0x8d, 0x33, 0xc5, 0xa6, 0x20, 0xfd, 0xf5, 0x27, 0x64,
+    0x06, 0x02, 0x82, 0x80,
+];
+const RV_SEL: &[u8] = &[0xb3, 0xf5, 0xc5, 0x0e, 0x33, 0x55, 0xc5, 0x0e, 0x4d, 0x8d, 0x82, 0x80];
+const RV_IDX: &[u8] = &[0x3b, 0xe5, 0xa5, 0x20, 0x08, 0x61, 0x82, 0x80];
+const RV_HINTS: &[u8] = &[
+    0x0f, 0x20, 0x45, 0x00, 0x13, 0xe0, 0x35, 0x02, 0x0f, 0x00, 0x00, 0x01, 0x33, 0x00, 0x20,
+    0x00, 0x73, 0x00, 0xd0, 0x00, 0x82, 0x80,
+];
+const RV_MOP: &[u8] = &[0x73, 0xc5, 0xc5, 0x81, 0x82, 0x80];
+
+#[test]
+fn riscv_register_of_a_group_read_alone_is_a_part_of_the_group() {
+    // vsetvli a1,a0,e32,m2,ta,ma; vle32.v v8,(a2)   -- loads the group v8, v9
+    // vsetvli zero,a1,e32,m1,ta,ma; vse32.v v9,(a3) -- stores v9 alone; ret
+    let d = dec(Arch::Riscv64, RV_PART);
+    clean(&d);
+    // What is stored is the second register of what was loaded, not whatever v9
+    // held before.
+    assert!(d.text.contains("vse32_v(__vpart(vle32_v(arg2, v1), 1), arg3, "), "{}", d.text);
+}
+
+#[test]
+fn riscv_group_made_of_registers_written_one_by_one_is_shown_as_made_of_them() {
+    // vsetvli a1,a0,e32,m1,ta,ma; vle32.v v8,(a2); vle32.v v9,(a3)
+    // vsetvli zero,a1,e32,m2,ta,ma; vse32.v v8,(a4) -- stores the group v8, v9; ret
+    let d = dec(Arch::Riscv64, RV_GRP);
+    clean(&d);
+    assert_eq!(d.text.matches("vle32_v(").count(), 2, "{}", d.text);
+    assert!(d.text.contains("vse32_v(__vgroup("), "{}", d.text);
+}
+
+#[test]
+fn riscv_group_carried_around_a_loop_is_one_value() {
+    // An accumulator of two registers (e32, m2): v8 = 0; loop { v8 += load }; store v8.
+    let d = dec(Arch::Riscv64, RV_ACC);
+    clean(&d);
+    assert!(!d.text.contains("__vgroup") && !d.text.contains("__vpart"), "{}", d.text);
+    assert!(d.text.contains("vadd_vv(") && d.text.contains("do {"), "{}", d.text);
+}
+
+#[test]
+fn riscv_conditional_zeroing_pair_is_a_choice() {
+    // czero.nez a1,a1,a2; czero.eqz a0,a0,a2; or a0,a0,a1; ret
+    let d = dec(Arch::Riscv64, RV_SEL);
+    clean(&d);
+    assert!(d.text.contains("return arg2 != 0 ? arg0 : arg1;"), "{}", d.text);
+}
+
+#[test]
+fn riscv_shifted_add_of_a_32_bit_index() {
+    // sh3add.uw a0,a1,a0; ld a0,0(a0); ret
+    let d = dec(Arch::Riscv64, RV_IDX);
+    clean(&d);
+    // Only the low 32 bits of the index count: it is an unsigned int, widened.
+    assert!(d.text.contains("unsigned int arg1)"), "{}", d.text);
+    assert!(d.text.contains("arg0 + ((unsigned long)arg1 << 3)"), "{}", d.text);
+}
+
+#[test]
+fn riscv_hints_and_cache_operations_are_named_statements() {
+    // cbo.zero (a0); prefetch.w 32(a1); pause; ntl.p1; wrs.nto; ret
+    let d = dec(Arch::Riscv64, RV_HINTS);
+    clean(&d);
+    for what in [
+        "__cbo_zero(arg0);",
+        "__builtin_prefetch(arg1 + 32, 1);",
+        "__builtin_riscv_pause();",
+        "__wrs_nto();",
+    ] {
+        assert!(d.text.contains(what), "{what}\n{}", d.text);
+    }
+    // The public spelling of the disassembly names the hints.
+    let text: Vec<String> = disassemble(Arch::Riscv64, RV_HINTS, 0x1000)
+        .into_iter()
+        .map(|i| i.text)
+        .collect();
+    assert_eq!(
+        text,
+        ["cbo.zero (a0)", "prefetch.w 32(a1)", "pause", "ntl.p1", "wrs.nto", "ret"]
+    );
+}
+
+#[test]
+fn riscv_may_be_operation_keeps_its_operands() {
+    // mop.r.0 a0,a1; ret
+    let d = dec(Arch::Riscv64, RV_MOP);
+    clean(&d);
+    assert!(d.text.contains("return __mop_r_0(arg1);"), "{}", d.text);
+}

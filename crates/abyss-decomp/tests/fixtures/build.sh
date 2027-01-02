@@ -2,12 +2,15 @@
 # Regenerates the test fixtures of abyss-decomp.
 #
 #   ./build.sh                 the checked-in fixtures (q_{x86,rv}_{O0,O2} + objdump text)
+#   ./build.sh rva23           the fixtures built for the RVA23 profile: q_rv_rva23,
+#                              b_rv_rva23 (rva23.c) + objdump text, and rva23.expect
 #   ./build.sh corpus <dir>    the big static-libc corpus for tests/corpus.rs and the
 #                              whole-.text decoder test (not checked in)
 #   ./build.sh roundtrip <dir> compile the printed pseudo-C of every quality.c function
 #                              with clang and compare its results with a native build
 #   ./build.sh rvv             rvv.objdump: encodings of the RISC-V vector extension as
 #                              llvm-objdump prints them (needs only UP)
+#   ./build.sh rvx             rvx.objdump: the same for all other RISC-V instructions
 #
 # Needs clang/llvm 23.1.0 and a RISC-V Linux sysroot:
 #   UP  the bin directory of the LLVM install (clang, llvm-objdump, ld.lld)
@@ -19,18 +22,24 @@ set -eu
 UP=${UP:?set UP to the bin directory of an LLVM 23.1 install}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-if [ "${1:-}" = rvv ]; then
-    # Every encoding rvv.py lists, assembled as raw words and disassembled again; the
-    # test compares our text with llvm-objdump's for the selection kept here. To check
-    # all of them, compare against the unfiltered list ($WORK/all.objdump).
+if [ "${1:-}" = rvv ] || [ "${1:-}" = rvx ]; then
+    # Every encoding rvv.py (the vector extension) or rvx.py (everything else) lists,
+    # assembled as raw words and disassembled again with the extensions of the RVA23
+    # profile switched on; the test compares our text with llvm-objdump's for the
+    # selection kept here. To check all of them, compare against the unfiltered list
+    # ($WORK/all.objdump; "address, word, text" on each line).
     WORK=$(mktemp -d)
-    python3 "$HERE/rvv.py" words > "$WORK/rvv.s"
-    "$UP/llvm-mc" -triple=riscv64 -mattr=+v,+f,+d -filetype=obj "$WORK/rvv.s" -o "$WORK/rvv.o"
-    "$UP/llvm-objdump" -d -M no-aliases --mattr=+v,+f,+d "$WORK/rvv.o" |
-        sed -n 's/^ *[0-9a-f]*:[ \t]*\([0-9a-f]*\)[ \t]*\(.*\)$/\1\t\2/p' |
-        sed -e 's/[ \t]*#.*$//' -e 's/[ \t]*$//' > "$WORK/all.objdump"
-    python3 "$HERE/rvv.py" pick < "$WORK/all.objdump" > "$HERE/rvv.objdump"
-    echo "$(wc -l < "$HERE/rvv.objdump") of $(wc -l < "$WORK/all.objdump") encodings kept in rvv.objdump; all of them in $WORK/all.objdump"
+    python3 "$HERE/$1.py" words > "$WORK/words.s"
+    "$UP/llvm-mc" -triple=riscv64 -mattr=+rva23u64 -filetype=obj "$WORK/words.s" -o "$WORK/words.o"
+    "$UP/llvm-objdump" -d -M no-aliases --mattr=+rva23u64 "$WORK/words.o" |
+        sed -n 's/^ *\([0-9a-f]*\):[ \t]*\([0-9a-f]*\)[ \t]*\(.*\)$/\1\t\2\t\3/p' |
+        sed -e 's/[ \t]*#.*$//' -e 's/ <[^>]*>//g' -e 's/[ \t]*$//' > "$WORK/all.objdump"
+    if [ "$1" = rvv ]; then
+        cut -f2- "$WORK/all.objdump" | python3 "$HERE/rvv.py" pick > "$HERE/rvv.objdump"
+    else
+        python3 "$HERE/rvx.py" pick < "$WORK/all.objdump" > "$HERE/rvx.objdump"
+    fi
+    echo "$(wc -l < "$HERE/$1.objdump") of $(wc -l < "$WORK/all.objdump") encodings kept in $1.objdump; all of them in $WORK/all.objdump"
     exit 0
 fi
 
@@ -73,6 +82,23 @@ if [ "${1:-}" = roundtrip ]; then
 fi
 
 cd "$HERE"
+if [ "${1:-}" = rva23 ]; then
+    # The RVA23 profile: quality.c again, and one function for each kind of instruction
+    # the profile adds (rva23.c). The host build of rva23.c prints what its functions
+    # return for the cases in rva23_cases.h.
+    # shellcheck disable=SC2086
+    "$UP/clang" $RV -O2 -g -march=rva23u64 $MAP "$SRC" -o q_rv_rva23
+    # shellcheck disable=SC2086
+    "$UP/clang" $RV -O2 -g -march=rva23u64 $MAP rva23.c -lm -o b_rv_rva23
+    strip_rv q_rv_rva23 > q_rv_rva23.objdump
+    strip_rv b_rv_rva23 > b_rv_rva23.objdump
+    HOSTCHECK=$(mktemp)
+    "$UP/clang" -O2 -DHOST_CHECK rva23.c -lm -o "$HOSTCHECK"
+    "$HOSTCHECK" > rva23.expect
+    rm -f "$HOSTCHECK"
+    ls -l q_rv_rva23 b_rv_rva23 rva23.expect
+    exit 0
+fi
 for O in O0 O2; do
     "$UP/clang" -$O -g -fno-omit-frame-pointer $MAP "$SRC" -o "q_x86_$O"
     # shellcheck disable=SC2086

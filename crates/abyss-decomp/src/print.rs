@@ -1840,6 +1840,7 @@ impl<'a> Pr<'a> {
                     Ty::F64 => "__f64",
                     Ty::F32 => "__f32",
                     Ty::I64 => "__i64",
+                    Ty::I16 => "__i16",
                     // Part of a wider register, or a narrower one with the rest clear.
                     Ty::Vec => "__low128",
                     Ty::V256 if grows => "__zext256",

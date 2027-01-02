@@ -510,6 +510,31 @@ impl<'a> Simp<'a> {
         }
     }
 
+    /// `v` as a choice between two values by whether `x` is set (true, or not zero):
+    /// (x, value when it is, value when it is not).
+    fn test_select(&self, v: V) -> Option<(V, V, V)> {
+        if self.f.op(v) != Op::Select {
+            return None;
+        }
+        let (mut c, mut t, mut f) = (self.f.arg(v, 0), self.f.arg(v, 1), self.f.arg(v, 2));
+        for _ in 0..4 {
+            match self.f.op(c) {
+                Op::Not if self.f.ty(c) == Ty::I1 => {
+                    c = self.f.arg(c, 0);
+                    std::mem::swap(&mut t, &mut f);
+                }
+                Op::Ne | Op::Eq if self.is_int_const(self.f.arg(c, 1)) == Some(0) => {
+                    if self.f.op(c) == Op::Eq {
+                        std::mem::swap(&mut t, &mut f);
+                    }
+                    c = self.f.arg(c, 0);
+                }
+                _ => break,
+            }
+        }
+        Some((c, t, f))
+    }
+
     fn arith(&mut self, v: V, op: Op, ty: Ty, a: V, b: V) -> Option<V> {
         let bits = ty.bits();
         let ca = self.is_int_const(a);
@@ -524,6 +549,32 @@ impl<'a> Simp<'a> {
                 } else {
                     self.k(ty, r)
                 });
+            }
+        }
+        // Two selects on one test, each zero on the side the other is not: the halves
+        // of a select without a branch (czero.eqz and czero.nez joined by or).
+        if matches!(op, Op::Or | Op::Add | Op::Xor) {
+            if let (Some((x, t1, f1)), Some((y, t2, f2))) = (self.test_select(a), self.test_select(b)) {
+                let zero = |s: &Self, v: V| s.is_int_const(v) == Some(0);
+                let halves = if x != y {
+                    None
+                } else if zero(self, f1) && zero(self, t2) {
+                    Some((t1, f2))
+                } else if zero(self, t1) && zero(self, f2) {
+                    Some((t2, f1))
+                } else {
+                    None
+                };
+                if let Some((t, f)) = halves {
+                    let c = if self.f.ty(x) == Ty::I1 {
+                        x
+                    } else {
+                        let z = self.k(self.f.ty(x), 0);
+                        self.mk(Op::Ne, Ty::I1, &[x, z])
+                    };
+                    self.set(v, Op::Select, &[c, t, f]);
+                    return None;
+                }
             }
         }
         // Constants to the right for commutative operations.

@@ -1,5 +1,6 @@
-//! RV64GCV instruction decoder and formatter (I, M, A, F, D, C, Zicsr, Zifencei; the
-//! vector extension V is described in [`crate::rvv`]).
+//! RISC-V instruction decoder and formatter for the RVA23 profile: RV64GC here (I, M,
+//! A, F, D, C, Zicsr, Zifencei), the vector extension in [`crate::rvv`], the other
+//! scalar extensions of the profile in [`crate::rvx`].
 //!
 //! Anything outside those extensions decodes as [`Op::Invalid`] with the length the low
 //! bits announce (two bytes unless the low two bits are `11`, then four).
@@ -138,6 +139,8 @@ pub enum Op {
     /// An instruction of the vector extension; [`crate::rvv::decode`] of `raw` says
     /// which.
     Vector,
+    /// An instruction of one of the scalar extensions in [`crate::rvx`].
+    Ext(crate::rvx::XOp),
 }
 
 /// Which compressed encoding an instruction came from (for the objdump-style printer).
@@ -182,6 +185,21 @@ pub enum COp {
     Fsdsp,
     Swsp,
     Sdsp,
+    // Zcb
+    Lbu,
+    Lhu,
+    Lh,
+    Sb,
+    Sh,
+    Mul,
+    ZextB,
+    SextB,
+    ZextH,
+    SextH,
+    ZextW,
+    Not,
+    /// Zcmop: `c.mop.N`
+    Mop,
 }
 
 /// A decoded instruction. Compressed instructions are expanded into the equivalent
@@ -314,6 +332,9 @@ fn decode32(w: u32) -> RvInsn {
         }
         i.op = Op::Vector;
         return i;
+    }
+    if let Some(x) = crate::rvx::decode32(w) {
+        return x;
     }
     i.rd = rd;
     i.rs1 = rs1;
@@ -705,6 +726,9 @@ fn decode32(w: u32) -> RvInsn {
 }
 
 fn decode16(w16: u16) -> RvInsn {
+    if let Some(x) = crate::rvx::decode16(w16) {
+        return x;
+    }
     let w = w16 as u32;
     let mut i = RvInsn::new(Op::Invalid, 2, w);
     let bad = i;
@@ -1021,6 +1045,7 @@ pub fn classify(i: &RvInsn, addr: u64) -> (InsnKind, Option<u64>) {
             (InsnKind::CondJump, Some(addr.wrapping_add(i.imm as u64)))
         }
         Op::Ebreak | Op::Unimp => (InsnKind::Trap, None),
+        Op::Ext(x) if x.leaves() => (InsnKind::Trap, None),
         _ => (InsnKind::Other, None),
     }
 }
@@ -1038,22 +1063,98 @@ fn f(r: u8) -> &'static str {
     FNAMES[(r & 31) as usize]
 }
 
-fn csr_name(n: u16) -> String {
-    match n {
-        1 => "fflags".into(),
-        2 => "frm".into(),
-        3 => "fcsr".into(),
-        8 => "vstart".into(),
-        9 => "vxsat".into(),
-        0xa => "vxrm".into(),
-        0xf => "vcsr".into(),
-        0xc00 => "cycle".into(),
-        0xc01 => "time".into(),
-        0xc02 => "instret".into(),
-        0xc20 => "vl".into(),
-        0xc21 => "vtype".into(),
-        0xc22 => "vlenb".into(),
-        _ => format!("0x{n:x}"),
+/// Names of the control and status registers, by number, as `llvm-objdump` prints them
+/// for RV64.
+const CSR_NAMES: [(u16, &str); 308] = [
+    (0x001, "fflags"), (0x002, "frm"), (0x003, "fcsr"), (0x008, "vstart"), (0x009, "vxsat"),
+    (0x00a, "vxrm"), (0x00f, "vcsr"), (0x011, "ssp"), (0x015, "seed"), (0x017, "jvt"),
+    (0x100, "sstatus"), (0x104, "sie"), (0x105, "stvec"), (0x106, "scounteren"),
+    (0x10a, "senvcfg"), (0x10c, "sstateen0"), (0x10d, "sstateen1"), (0x10e, "sstateen2"),
+    (0x10f, "sstateen3"), (0x120, "scountinhibit"), (0x140, "sscratch"), (0x141, "sepc"),
+    (0x142, "scause"), (0x143, "stval"), (0x144, "sip"), (0x14d, "stimecmp"),
+    (0x14e, "sctrctl"), (0x14f, "sctrstatus"), (0x150, "siselect"), (0x151, "sireg"),
+    (0x152, "sireg2"), (0x153, "sireg3"), (0x155, "sireg4"), (0x156, "sireg5"),
+    (0x157, "sireg6"), (0x15c, "stopei"), (0x15f, "sctrdepth"), (0x180, "satp"),
+    (0x181, "srmcfg"), (0x200, "vsstatus"), (0x204, "vsie"), (0x205, "vstvec"),
+    (0x240, "vsscratch"), (0x241, "vsepc"), (0x242, "vscause"), (0x243, "vstval"),
+    (0x244, "vsip"), (0x24d, "vstimecmp"), (0x24e, "vsctrctl"), (0x250, "vsiselect"),
+    (0x251, "vsireg"), (0x252, "vsireg2"), (0x253, "vsireg3"), (0x255, "vsireg4"),
+    (0x256, "vsireg5"), (0x257, "vsireg6"), (0x25c, "vstopei"), (0x280, "vsatp"),
+    (0x300, "mstatus"), (0x301, "misa"), (0x302, "medeleg"), (0x303, "mideleg"), (0x304, "mie"),
+    (0x305, "mtvec"), (0x306, "mcounteren"), (0x308, "mvien"), (0x309, "mvip"),
+    (0x30a, "menvcfg"), (0x30c, "mstateen0"), (0x30d, "mstateen1"), (0x30e, "mstateen2"),
+    (0x30f, "mstateen3"), (0x320, "mcountinhibit"), (0x321, "mcyclecfg"),
+    (0x322, "minstretcfg"), (0x323, "mhpmevent3"), (0x324, "mhpmevent4"), (0x325, "mhpmevent5"),
+    (0x326, "mhpmevent6"), (0x327, "mhpmevent7"), (0x328, "mhpmevent8"), (0x329, "mhpmevent9"),
+    (0x32a, "mhpmevent10"), (0x32b, "mhpmevent11"), (0x32c, "mhpmevent12"),
+    (0x32d, "mhpmevent13"), (0x32e, "mhpmevent14"), (0x32f, "mhpmevent15"),
+    (0x330, "mhpmevent16"), (0x331, "mhpmevent17"), (0x332, "mhpmevent18"),
+    (0x333, "mhpmevent19"), (0x334, "mhpmevent20"), (0x335, "mhpmevent21"),
+    (0x336, "mhpmevent22"), (0x337, "mhpmevent23"), (0x338, "mhpmevent24"),
+    (0x339, "mhpmevent25"), (0x33a, "mhpmevent26"), (0x33b, "mhpmevent27"),
+    (0x33c, "mhpmevent28"), (0x33d, "mhpmevent29"), (0x33e, "mhpmevent30"),
+    (0x33f, "mhpmevent31"), (0x340, "mscratch"), (0x341, "mepc"), (0x342, "mcause"),
+    (0x343, "mtval"), (0x344, "mip"), (0x34a, "mtinst"), (0x34b, "mtval2"), (0x34e, "mctrctl"),
+    (0x350, "miselect"), (0x351, "mireg"), (0x352, "mireg2"), (0x353, "mireg3"),
+    (0x355, "mireg4"), (0x356, "mireg5"), (0x357, "mireg6"), (0x35c, "mtopei"),
+    (0x3a0, "pmpcfg0"), (0x3a2, "pmpcfg2"), (0x3a4, "pmpcfg4"), (0x3a6, "pmpcfg6"),
+    (0x3a8, "pmpcfg8"), (0x3aa, "pmpcfg10"), (0x3ac, "pmpcfg12"), (0x3ae, "pmpcfg14"),
+    (0x3b0, "pmpaddr0"), (0x3b1, "pmpaddr1"), (0x3b2, "pmpaddr2"), (0x3b3, "pmpaddr3"),
+    (0x3b4, "pmpaddr4"), (0x3b5, "pmpaddr5"), (0x3b6, "pmpaddr6"), (0x3b7, "pmpaddr7"),
+    (0x3b8, "pmpaddr8"), (0x3b9, "pmpaddr9"), (0x3ba, "pmpaddr10"), (0x3bb, "pmpaddr11"),
+    (0x3bc, "pmpaddr12"), (0x3bd, "pmpaddr13"), (0x3be, "pmpaddr14"), (0x3bf, "pmpaddr15"),
+    (0x3c0, "pmpaddr16"), (0x3c1, "pmpaddr17"), (0x3c2, "pmpaddr18"), (0x3c3, "pmpaddr19"),
+    (0x3c4, "pmpaddr20"), (0x3c5, "pmpaddr21"), (0x3c6, "pmpaddr22"), (0x3c7, "pmpaddr23"),
+    (0x3c8, "pmpaddr24"), (0x3c9, "pmpaddr25"), (0x3ca, "pmpaddr26"), (0x3cb, "pmpaddr27"),
+    (0x3cc, "pmpaddr28"), (0x3cd, "pmpaddr29"), (0x3ce, "pmpaddr30"), (0x3cf, "pmpaddr31"),
+    (0x3d0, "pmpaddr32"), (0x3d1, "pmpaddr33"), (0x3d2, "pmpaddr34"), (0x3d3, "pmpaddr35"),
+    (0x3d4, "pmpaddr36"), (0x3d5, "pmpaddr37"), (0x3d6, "pmpaddr38"), (0x3d7, "pmpaddr39"),
+    (0x3d8, "pmpaddr40"), (0x3d9, "pmpaddr41"), (0x3da, "pmpaddr42"), (0x3db, "pmpaddr43"),
+    (0x3dc, "pmpaddr44"), (0x3dd, "pmpaddr45"), (0x3de, "pmpaddr46"), (0x3df, "pmpaddr47"),
+    (0x3e0, "pmpaddr48"), (0x3e1, "pmpaddr49"), (0x3e2, "pmpaddr50"), (0x3e3, "pmpaddr51"),
+    (0x3e4, "pmpaddr52"), (0x3e5, "pmpaddr53"), (0x3e6, "pmpaddr54"), (0x3e7, "pmpaddr55"),
+    (0x3e8, "pmpaddr56"), (0x3e9, "pmpaddr57"), (0x3ea, "pmpaddr58"), (0x3eb, "pmpaddr59"),
+    (0x3ec, "pmpaddr60"), (0x3ed, "pmpaddr61"), (0x3ee, "pmpaddr62"), (0x3ef, "pmpaddr63"),
+    (0x5a8, "scontext"), (0x600, "hstatus"), (0x602, "hedeleg"), (0x603, "hideleg"),
+    (0x604, "hie"), (0x605, "htimedelta"), (0x606, "hcounteren"), (0x607, "hgeie"),
+    (0x608, "hvien"), (0x609, "hvictl"), (0x60a, "henvcfg"), (0x60c, "hstateen0"),
+    (0x60d, "hstateen1"), (0x60e, "hstateen2"), (0x60f, "hstateen3"), (0x643, "htval"),
+    (0x644, "hip"), (0x645, "hvip"), (0x646, "hviprio1"), (0x647, "hviprio2"),
+    (0x64a, "htinst"), (0x680, "hgatp"), (0x6a8, "hcontext"), (0x740, "mnscratch"),
+    (0x741, "mnepc"), (0x742, "mncause"), (0x744, "mnstatus"), (0x747, "mseccfg"),
+    (0x7a0, "tselect"), (0x7a1, "tdata1"), (0x7a2, "tdata2"), (0x7a3, "tdata3"),
+    (0x7a4, "tinfo"), (0x7a5, "tcontrol"), (0x7a8, "mcontext"), (0x7aa, "mscontext"),
+    (0x7b0, "dcsr"), (0x7b1, "dpc"), (0x7b2, "dscratch0"), (0x7b3, "dscratch1"),
+    (0xb00, "mcycle"), (0xb02, "minstret"), (0xb03, "mhpmcounter3"), (0xb04, "mhpmcounter4"),
+    (0xb05, "mhpmcounter5"), (0xb06, "mhpmcounter6"), (0xb07, "mhpmcounter7"),
+    (0xb08, "mhpmcounter8"), (0xb09, "mhpmcounter9"), (0xb0a, "mhpmcounter10"),
+    (0xb0b, "mhpmcounter11"), (0xb0c, "mhpmcounter12"), (0xb0d, "mhpmcounter13"),
+    (0xb0e, "mhpmcounter14"), (0xb0f, "mhpmcounter15"), (0xb10, "mhpmcounter16"),
+    (0xb11, "mhpmcounter17"), (0xb12, "mhpmcounter18"), (0xb13, "mhpmcounter19"),
+    (0xb14, "mhpmcounter20"), (0xb15, "mhpmcounter21"), (0xb16, "mhpmcounter22"),
+    (0xb17, "mhpmcounter23"), (0xb18, "mhpmcounter24"), (0xb19, "mhpmcounter25"),
+    (0xb1a, "mhpmcounter26"), (0xb1b, "mhpmcounter27"), (0xb1c, "mhpmcounter28"),
+    (0xb1d, "mhpmcounter29"), (0xb1e, "mhpmcounter30"), (0xb1f, "mhpmcounter31"),
+    (0xc00, "cycle"), (0xc01, "time"), (0xc02, "instret"), (0xc03, "hpmcounter3"),
+    (0xc04, "hpmcounter4"), (0xc05, "hpmcounter5"), (0xc06, "hpmcounter6"),
+    (0xc07, "hpmcounter7"), (0xc08, "hpmcounter8"), (0xc09, "hpmcounter9"),
+    (0xc0a, "hpmcounter10"), (0xc0b, "hpmcounter11"), (0xc0c, "hpmcounter12"),
+    (0xc0d, "hpmcounter13"), (0xc0e, "hpmcounter14"), (0xc0f, "hpmcounter15"),
+    (0xc10, "hpmcounter16"), (0xc11, "hpmcounter17"), (0xc12, "hpmcounter18"),
+    (0xc13, "hpmcounter19"), (0xc14, "hpmcounter20"), (0xc15, "hpmcounter21"),
+    (0xc16, "hpmcounter22"), (0xc17, "hpmcounter23"), (0xc18, "hpmcounter24"),
+    (0xc19, "hpmcounter25"), (0xc1a, "hpmcounter26"), (0xc1b, "hpmcounter27"),
+    (0xc1c, "hpmcounter28"), (0xc1d, "hpmcounter29"), (0xc1e, "hpmcounter30"),
+    (0xc1f, "hpmcounter31"), (0xc20, "vl"), (0xc21, "vtype"), (0xc22, "vlenb"),
+    (0xda0, "scountovf"), (0xdb0, "stopi"), (0xe12, "hgeip"), (0xeb0, "vstopi"),
+    (0xf11, "mvendorid"), (0xf12, "marchid"), (0xf13, "mimpid"), (0xf14, "mhartid"),
+    (0xf15, "mconfigptr"), (0xfb0, "mtopi"),
+];
+
+pub(crate) fn csr_name(n: u16) -> String {
+    match CSR_NAMES.binary_search_by_key(&n, |e| e.0) {
+        Ok(k) => CSR_NAMES[k].1.to_string(),
+        Err(_) => format!("0x{n:x}"),
     }
 }
 
@@ -1117,6 +1218,7 @@ fn base_mnemonic(i: &RvInsn) -> String {
         format!("{s}.{}{sfx}", if i.wide { "d" } else { "w" })
     };
     let s = match i.op {
+        Op::Ext(x) => return crate::rvx::mnemonic(i, x),
         Op::Invalid | Op::Vector => "<unknown>",
         Op::Lui => "lui",
         Op::Auipc => "auipc",
@@ -1274,6 +1376,7 @@ fn base_operands(i: &RvInsn, addr: u64, st: Style) -> String {
         }
     };
     match i.op {
+        Op::Ext(x) => crate::rvx::operands(i, x, st),
         Op::Invalid
         | Op::Vector
         | Op::Ecall
@@ -1371,15 +1474,16 @@ fn base_operands(i: &RvInsn, addr: u64, st: Style) -> String {
         }
         Op::FcvtToInt => format!("{}, {}{}", x(i.rd), f(i.rs1), rm()),
         Op::FcvtFromInt => {
-            // fcvt.d.w / fcvt.d.wu are exact, so objdump omits their rounding mode.
-            if i.wide && i.imm < 2 {
+            // fcvt.d.w / fcvt.d.wu are exact, so objdump omits the default rounding
+            // mode.
+            if i.wide && i.imm < 2 && i.rm == 0 {
                 format!("{}, {}", f(i.rd), x(i.rs1))
             } else {
                 format!("{}, {}{}", f(i.rd), x(i.rs1), rm())
             }
         }
         Op::FcvtFF => {
-            if i.wide {
+            if i.wide && i.rm == 0 {
                 // fcvt.d.s is exact
                 format!("{}, {}", f(i.rd), f(i.rs1))
             } else {
@@ -1454,6 +1558,19 @@ fn format_noalias(i: &RvInsn, addr: u64) -> String {
         COp::Fsdsp => format!("c.fsdsp {}, {}(sp)", f(i.rs2), n.i(i.imm)),
         COp::Swsp => format!("c.swsp {}, {}(sp)", x(i.rs2), n.i(i.imm)),
         COp::Sdsp => format!("c.sdsp {}, {}(sp)", x(i.rs2), n.i(i.imm)),
+        COp::Lbu => format!("c.lbu {}, {}({})", x(i.rd), n.i(i.imm), x(i.rs1)),
+        COp::Lhu => format!("c.lhu {}, {}({})", x(i.rd), n.i(i.imm), x(i.rs1)),
+        COp::Lh => format!("c.lh {}, {}({})", x(i.rd), n.i(i.imm), x(i.rs1)),
+        COp::Sb => format!("c.sb {}, {}({})", x(i.rs2), n.i(i.imm), x(i.rs1)),
+        COp::Sh => format!("c.sh {}, {}({})", x(i.rs2), n.i(i.imm), x(i.rs1)),
+        COp::Mul => format!("c.mul {}, {}", x(i.rd), x(i.rs2)),
+        COp::ZextB => format!("c.zext.b {}", x(i.rd)),
+        COp::SextB => format!("c.sext.b {}", x(i.rd)),
+        COp::ZextH => format!("c.zext.h {}", x(i.rd)),
+        COp::SextH => format!("c.sext.h {}", x(i.rd)),
+        COp::ZextW => format!("c.zext.w {}", x(i.rd)),
+        COp::Not => format!("c.not {}", x(i.rd)),
+        COp::Mop => join(&base_mnemonic(i), base_operands(i, addr, Style::NoAlias)),
     }
 }
 
@@ -1493,6 +1610,14 @@ fn format_alias(i: &RvInsn, addr: u64) -> String {
         Op::Fsgnj if i.rs1 == i.rs2 => format!("fmv.{fsfx} {}, {}", f(i.rd), f(i.rs1)),
         Op::Fsgnjn if i.rs1 == i.rs2 => format!("fneg.{fsfx} {}, {}", f(i.rd), f(i.rs1)),
         Op::Fsgnjx if i.rs1 == i.rs2 => format!("fabs.{fsfx} {}, {}", f(i.rd), f(i.rs1)),
+        // Hints that are instructions of the base set with nothing to do.
+        Op::Fence if i.aux == 0x10 => "pause".into(),
+        Op::Add if i.rd == 0 && i.rs1 == 0 && (2..=5).contains(&i.rs2) => {
+            ["ntl.p1", "ntl.pall", "ntl.s1", "ntl.all"][i.rs2 as usize - 2].into()
+        }
+        Op::Ext(crate::rvx::XOp::AddUw) if i.rs2 == 0 => {
+            format!("zext.w {}, {}", x(i.rd), x(i.rs1))
+        }
         _ => join(&base_mnemonic(i), base_operands(i, addr, Style::Alias)),
     }
 }

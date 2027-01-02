@@ -7,14 +7,14 @@ use crate::rv::{Op as R, RvInsn};
 use crate::InsnKind;
 
 impl<'a> Lifter<'a> {
-    fn r_get(&mut self, r: u8) -> V {
+    pub(crate) fn r_get(&mut self, r: u8) -> V {
         if r == 0 {
             self.c(Ty::I64, 0)
         } else {
             self.get(r as u32)
         }
     }
-    fn r_set(&mut self, r: u8, v: V) {
+    pub(crate) fn r_set(&mut self, r: u8, v: V) {
         if r != 0 {
             let v = if self.f.ty(v) == Ty::I64 {
                 v
@@ -24,19 +24,19 @@ impl<'a> Lifter<'a> {
             self.set(r as u32, v);
         }
     }
-    fn r_get32(&mut self, r: u8) -> V {
+    pub(crate) fn r_get32(&mut self, r: u8) -> V {
         let v = self.r_get(r);
         self.emit(Op::Trunc, Ty::I32, &[v])
     }
-    fn r_fget(&mut self, r: u8, fty: Ty) -> V {
+    pub(crate) fn r_fget(&mut self, r: u8, fty: Ty) -> V {
         let v = self.get(LOC_FREG + r as u32);
         self.emit(Op::VecTo, fty, &[v])
     }
-    fn r_fset(&mut self, r: u8, v: V) {
+    pub(crate) fn r_fset(&mut self, r: u8, v: V) {
         let w = self.emit(Op::VecFrom, Ty::Vec, &[v]);
         self.set(LOC_FREG + r as u32, w);
     }
-    fn r_addr(&mut self, base: u8, imm: i64) -> V {
+    pub(crate) fn r_addr(&mut self, base: u8, imm: i64) -> V {
         let b = self.r_get(base);
         if imm == 0 {
             b
@@ -45,7 +45,7 @@ impl<'a> Lifter<'a> {
             self.bin(Op::Add, b, c)
         }
     }
-    fn r_bool(&mut self, c: V) -> V {
+    pub(crate) fn r_bool(&mut self, c: V) -> V {
         self.emit(Op::Zext, Ty::I64, &[c])
     }
 }
@@ -55,6 +55,7 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
     match i.op {
         R::Invalid => return None,
         R::Vector => return crate::lift_rvv::lift_vector(l, i),
+        R::Ext(x) => return crate::lift_rvx::lift_ext(l, i, x),
         R::Lui => {
             let v = l.c(Ty::I64, i.imm as u64);
             l.r_set(i.rd, v);
@@ -268,6 +269,8 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         }
         R::Fence | R::FenceTso | R::FenceI => {
             let name = match i.op {
+                // fence w, 0 is the hint to wait a moment (Zihintpause).
+                R::Fence if i.aux == 0x10 => "__builtin_riscv_pause",
                 R::Fence => "__fence",
                 R::FenceTso => "__fence_tso",
                 _ => "__fence_i",
@@ -307,18 +310,7 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
             l.r_set(i.rd, v);
         }
         R::Csrrw | R::Csrrs | R::Csrrc | R::Csrrwi | R::Csrrsi | R::Csrrci => {
-            let csr = match i.aux {
-                1 => "fflags".to_string(),
-                2 => "frm".to_string(),
-                3 => "fcsr".to_string(),
-                0xc00 => "cycle".to_string(),
-                0xc01 => "time".to_string(),
-                0xc02 => "instret".to_string(),
-                0xc20 => "vl".to_string(),
-                0xc21 => "vtype".to_string(),
-                0xc22 => "vlenb".to_string(),
-                n => format!("{n:#x}"),
-            };
+            let csr = crate::rv::csr_name(i.aux);
             let (kind, imm) = match i.op {
                 R::Csrrw => ("w", false),
                 R::Csrrs => ("s", false),

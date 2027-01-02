@@ -423,8 +423,20 @@ impl<'a> Machine<'a> {
                     r
                 }
             }
-            Op::Intrin(n) => {
+            Op::Intrin(n) | Op::IntrinSE(n) => {
                 let name = b.f.strs[n as usize].as_str();
+                // Rounding to an integer, in double and (with an f at the end) single
+                // precision. The rounding mode of the machine is the default one.
+                let round = |x: f64| -> Option<f64> {
+                    Some(match name.strip_suffix('f').unwrap_or(name) {
+                        "roundeven" | "rint" | "nearbyint" => x.round_ties_even(),
+                        "trunc" => x.trunc(),
+                        "floor" => x.floor(),
+                        "ceil" => x.ceil(),
+                        "round" => x.round(),
+                        _ => return None,
+                    })
+                };
                 match name {
                     "fma" | "fmaf" => {
                         let (x, y, z) = (
@@ -434,7 +446,51 @@ impl<'a> Machine<'a> {
                         );
                         Self::fbits(ty, x.mul_add(y, z))
                     }
-                    _ => return unsupported(name),
+                    // Counting: defined for zero, as the instructions are.
+                    "__builtin_clzl" => arg!(0).leading_zeros() as u64,
+                    "__builtin_ctzl" => arg!(0).trailing_zeros() as u64,
+                    "__builtin_popcountl" => arg!(0).count_ones() as u64,
+                    "__builtin_clz" => (arg!(0) as u32).leading_zeros() as u64,
+                    "__builtin_ctz" => (arg!(0) as u32).trailing_zeros() as u64,
+                    "__builtin_popcount" => (arg!(0) as u32).count_ones() as u64,
+                    "__builtin_bswap64" => arg!(0).swap_bytes(),
+                    "__orc_b" => {
+                        let x = arg!(0);
+                        (0..8).fold(0u64, |r, k| {
+                            if (x >> (8 * k)) & 0xff != 0 {
+                                r | 0xff << (8 * k)
+                            } else {
+                                r
+                            }
+                        })
+                    }
+                    "fminimum" | "fminimumf" | "fmaximum" | "fmaximumf" => {
+                        let (x, y) = (
+                            Self::f64v(&e.args[0], arg!(0)),
+                            Self::f64v(&e.args[1], arg!(1)),
+                        );
+                        let r = if x.is_nan() || y.is_nan() {
+                            f64::NAN
+                        } else if name.starts_with("fmin") {
+                            x.min(y)
+                        } else {
+                            x.max(y)
+                        };
+                        Self::fbits(ty, r)
+                    }
+                    _ if e.op == Op::IntrinSE(n) && name != "rint" && name != "nearbyint" => {
+                        return unsupported(name)
+                    }
+                    _ => match e.args.first() {
+                        Some(a0) if e.args.len() == 1 && a0.ty.is_float() => {
+                            let x = Self::f64v(a0, arg!(0));
+                            match round(x) {
+                                Some(r) => Self::fbits(ty, r),
+                                None => return unsupported(name),
+                            }
+                        }
+                        _ => return unsupported(name),
+                    },
                 }
             }
             op => return unsupported(&format!("{op:?}")),
@@ -1045,6 +1101,94 @@ fn differential_with(fixture: &str, min_checked: usize, info: bool) {
         checked >= min_checked,
         "{fixture}: only {checked} results could be checked"
     );
+}
+
+/// A C literal as the cases file writes it: `0xff00ull`, `-5`, `2.5`.
+fn c_literal(s: &str, float: bool) -> u64 {
+    let s = s.trim();
+    if float {
+        return s.parse::<f64>().unwrap_or_else(|_| panic!("float {s}")).to_bits();
+    }
+    let t = s.trim_end_matches(['u', 'l', 'U', 'L']);
+    let (neg, t) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t),
+    };
+    let v = match t.strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16),
+        None => t.parse::<u64>(),
+    }
+    .unwrap_or_else(|_| panic!("integer {s}"));
+    if neg {
+        v.wrapping_neg()
+    } else {
+        v
+    }
+}
+
+/// The scalar extensions of the RVA23 profile: every function of
+/// `tests/fixtures/rva23.c`, built with `-march=rva23u64`, returns what the same source
+/// built for the host returned (`rva23.expect`, written by `build.sh`).
+#[test]
+fn rva23_computes_what_the_host_computes() {
+    let dir = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let img = common::Image::load(&format!("{dir}/b_rv_rva23")).expect("fixture");
+    let expect = std::fs::read_to_string(format!("{dir}/rva23.expect")).expect("rva23.expect");
+    let mut m = Machine::new(&img);
+    let addr = |name: &str| img.func(name).map(|f| f.addr).unwrap_or_else(|| panic!("no {name}"));
+    let mut checked = 0;
+    let mut wrong: Vec<String> = Vec::new();
+    for line in expect.lines() {
+        // name <TAB> arguments <TAB> I or F <TAB> value
+        let f: Vec<&str> = line.split('\t').collect();
+        assert_eq!(f.len(), 4, "{line}");
+        let float_args = f[0].starts_with("f_");
+        let args: Vec<u64> = f[1].split(',').map(|a| c_literal(a, float_args)).collect();
+        let got = if float_args {
+            m.call(addr(f[0]), &[], &args)
+        } else {
+            m.call(addr(f[0]), &args, &[])
+        };
+        let got = got.unwrap_or_else(|e| panic!("{}({}): {e}", f[0], f[1]));
+        let ok = if f[2] == "F" {
+            f64::from_bits(got) == f[3].parse::<f64>().expect("float")
+        } else {
+            // Without debug information the result may be seen as a narrower type
+            // than the source declares: then its extension is the full value.
+            let want = f[3].parse::<u64>().expect("integer");
+            got == want
+                || [8u32, 16, 32].iter().any(|&w| {
+                    let m = (1u64 << w) - 1;
+                    got == want & m && (sext(got, w) as u64 == want || got == want)
+                })
+        };
+        checked += 1;
+        if !ok {
+            wrong.push(format!("{}({}): got {got:#x}, want {}", f[0], f[1], f[3]));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong results:\n{}", wrong.join("\n"));
+    assert!(checked >= 68, "only {checked} cases");
+
+    // Bytes and halfwords through the compressed loads and stores of Zcb.
+    let p = BUF;
+    for (k, v) in [10u64, 20, 30, 40].iter().enumerate() {
+        m.write(p + k as u64, 1, *v);
+    }
+    assert_eq!(m.call(addr("b_bytes"), &[p], &[]), Ok(20 + 30 * 3));
+    let (h, q) = (BUF + 0x40, BUF + 0x80);
+    m.write(h + 2, 2, 0xfff0); // p[1] = -16
+    m.write(q, 2, 0xffff); // q[0] = 65535
+    assert_eq!(m.call(addr("b_halves"), &[h, q], &[]).map(|v| v as i32), Ok(-16 - 65535));
+    m.call(addr("b_store"), &[p, q, 0x1234], &[]).expect("b_store");
+    assert_eq!((m.read(p + 3, 1), m.read(q + 2, 2)), (0x34, 0x2468));
+}
+
+#[test]
+fn riscv_o2_for_rva23_computes_what_the_binary_computes() {
+    // quality.c once more, built for the whole profile: loops become vector code,
+    // which the interpreter does not run; everything else must give the same results.
+    differential_with("q_rv_rva23", 60, false);
 }
 
 #[test]

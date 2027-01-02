@@ -1,0 +1,68 @@
+b_andn	0xff00ff00ff00ff00ull, 0x0ff00ff00ff00ff0ull	I	17294086455919964160
+b_orn	0x1234, 0xffffffffffff0000ull	I	65535
+b_xnor	0xf0f0, 0xff00	I	18446744073709547535
+b_clz	1	I	63
+b_clz	0	I	64
+b_clz	0x0000100000000000ull	I	19
+b_ctz	0x8000	I	15
+b_ctz	0	I	64
+b_cpop	0xf0f0f0f0f0f0f0f1ull	I	33
+b_clzw	0x10000	I	15
+b_clzw	0	I	32
+b_ctzw	0x80000000u	I	31
+b_ctzw	0	I	32
+b_cpopw	0xffff0001u	I	17
+b_max	-5, 3	I	3
+b_min	-5, 3	I	18446744073709551611
+b_maxu	-5, 3	I	18446744073709551611
+b_minu	-5, 3	I	3
+b_sextb	0x1f0	I	18446744073709551600
+b_sexth	0x18000	I	18446744073709518848
+b_zexth	0xabcd1234ull	I	4660
+b_rol	0x8000000000000001ull, 4	I	24
+b_ror	0x8000000000000001ull, 4	I	1729382256910270464
+b_rori	0x123456789abcdef0ull	I	17834414652373915110
+b_rolw	0x80000001u, 4	I	24
+b_rorw	0x80000001u, 4	I	402653184
+b_roriw	0x12345678u	I	4028917932
+b_rev8	0x0102030405060708ull	I	578437695752307201
+b_orcb	0x0100000000ff0010ull	I	18374686479688335615
+b_bclr	0xffffffffffffffffull, 63	I	9223372036854775807
+b_bext	0x8000, 15	I	1
+b_bext	0x8000, 14	I	0
+b_binv	0, 33	I	8589934592
+b_bset	1, 62	I	4611686018427387905
+b_bclri	0xffffffffffffffffull	I	18446742974197923839
+b_bexti	0x10000000000ull	I	1
+b_binvi	0	I	1099511627776
+b_bseti	5	I	1099511627781
+b_sh1add	7, 100	I	114
+b_sh2add	7, 100	I	128
+b_sh3add	7, 100	I	156
+b_adduw	0xffffffffu, 1	I	4294967296
+b_sh1adduw	0xffffffffu, 1	I	8589934591
+b_sh2adduw	0x80000000u, 3	I	8589934595
+b_sh3adduw	0x80000000u, 3	I	17179869187
+b_slliuw	0xf0000000u	I	128849018880
+b_select	0, 11, 22	I	22
+b_select	9, 11, 22	I	11
+b_keep_if	0, 77	I	0
+b_keep_if	1, 77	I	77
+b_add_if	0, 5, 6	I	5
+b_add_if	2, 5, 6	I	11
+b_not_mul	0xfffffff0u, 3	I	45
+f_consts	3.0	F	17.5
+f_floor	-2.5	F	-3
+f_ceil	-2.5	F	-2
+f_trunc	-2.5	F	-2
+f_round	-2.5	F	-3
+f_even	-2.5	F	-2
+f_round	2.5	F	3
+f_even	2.5	F	2
+f_even	3.5	F	4
+f_minimum	1.0, -2.0	F	-2
+f_maximum	1.0, -2.0	F	1
+f_lesseq	1.0, 1.0	I	1
+f_lesseq	2.0, 1.0	I	0
+f_less	1.0, 1.0	I	0
+f_less	0.5, 1.0	I	1

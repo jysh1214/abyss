@@ -23,10 +23,12 @@ served=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-served.XXXXXX")
 # Where the demo's report directory is copied to, and where the demo is hidden meanwhile.
 copied=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-copied.XXXXXX")
 away="$work.away"
+# The demo once more, built for the RVA23 profile.
+profile=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rva23.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -51,6 +53,17 @@ has() {
         fail=$((fail + 1))
         echo "FAIL [$current] expected /$1/ in:"
         printf '%s\n' "$out" | head -25 | sed 's/^/    /'
+    fi
+}
+
+# lacks PATTERN: the last output must not match the extended regular expression.
+lacks() {
+    if printf '%s\n' "$out" | grep -Eq -- "$1"; then
+        fail=$((fail + 1))
+        echo "FAIL [$current] did not expect /$1/ in:"
+        printf '%s\n' "$out" | grep -E -- "$1" | head -5 | sed 's/^/    /'
+    else
+        pass=$((pass + 1))
     fi
 }
 
@@ -311,6 +324,27 @@ if [ -n "$riscv" ]; then
     # Ended by the signal, the emulator runs no exit code: the profile must still resolve.
     run "riscv prof serve, no handler" "$abyss" prof record -V plain@riscv64 --ready-port "$port" --while "$send 'work 100'" -- srvd "$port" --no-handler
     has 'ended by the signal'; has 'burn'
+fi
+
+# ---- riscv64 built for the RVA23 profile: the vector extension, bit manipulation and
+# the other extensions it adds to RV64GC, from the build to the profile
+if [ -n "$riscv" ]; then
+    cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$profile"/
+    cd "$profile" || exit 2
+    run "rva23 init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+    run "rva23 build" "$abyss" build -V plain@riscv64 -- make -s 'BUILD={build}' 'CFLAGS=-O2 -march=rva23u64'
+    ok; has 'variant plain@riscv64'
+    run "rva23 dis" "$abyss" -V plain@riscv64 dis vec_dot
+    ok; has 'vsetvli a[0-9], a[0-9], e64'; has 'sh3add'; has 'vle64\.v'; lacks '\.byte|unknown'
+    run "rva23 dec" "$abyss" -V plain@riscv64 dec vec_dot
+    ok; has 'vsetvli_e64_m[1-8]_ta_ma\('; has 'vle64_v\('; has 'do \{'; lacks '__asm'
+    # Every function of the program: none of its instructions is left as text.
+    run "rva23 dec all" sh -c "for f in vec_dot checksum total_area first_negative main; do '$abyss' -V plain@riscv64 dec \$f || exit 1; done"
+    ok; lacks '__asm|no semantics'
+    run "rva23 run" "$abyss" run -V plain@riscv64 -- demo dot 1000
+    has 'exited with status 0'; has 'acc='
+    run "rva23 prof" "$abyss" prof record -V plain@riscv64 -- demo dot 100000
+    has 'qemu plugin'; has 'vec_dot'
 fi
 
 echo "$pass checks passed, $fail failed"

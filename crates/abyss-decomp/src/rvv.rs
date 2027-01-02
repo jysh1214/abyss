@@ -1,4 +1,5 @@
-//! RISC-V vector extension (V 1.0): decoding and text.
+//! RISC-V vector extension (V 1.0, and the bit manipulation of Zvbb): decoding and
+//! text.
 //!
 //! One description serves both the printer and the lifter: the mnemonic as
 //! `llvm-objdump` spells it, where the result goes, and the operands in the order the
@@ -113,6 +114,184 @@ pub fn vtype_text(zimm: u16) -> Option<String> {
 /// elements undisturbed)?
 pub fn vtype_keeps(zimm: u16) -> bool {
     zimm & 0xc0 != 0xc0
+}
+
+/// How many registers a group is that is `2^exp` registers long (a fraction of a
+/// register is one).
+fn registers(exp: i32) -> u8 {
+    1 << exp.clamp(0, 3)
+}
+
+/// How many registers the vector operands of an instruction cover.
+pub struct Sizes {
+    /// The destination; 0 when it is no vector register.
+    pub dst: u8,
+    /// Every argument; 0 for what is no vector register.
+    pub args: Vec<u8>,
+    /// Fields of a segment load or store: its data operand is that many groups in a
+    /// row.
+    pub fields: u8,
+}
+
+/// How many registers each vector operand of `v` covers under the type setting
+/// `vtype`. A register group (LMUL above 1) is named by its first register.
+pub fn group_sizes(v: &VInsn, vtype: u16) -> Sizes {
+    // LMUL and SEW as powers of two.
+    let l: i32 = match vtype & 7 {
+        n @ 0..=3 => n as i32,
+        5 => -3,
+        6 => -2,
+        7 => -1,
+        _ => 0,
+    };
+    let sew: i32 = 3 + ((vtype >> 3) & 3) as i32;
+    let name = v.name.as_str();
+    let (stem, sfx) = name.split_once('.').unwrap_or((name, ""));
+    let base = registers(l);
+    let mut dst = match v.dst {
+        Some(VArg::V(_)) => base,
+        _ => 0,
+    };
+    let mut args: Vec<u8> = v
+        .args
+        .iter()
+        .map(|a| match a {
+            VArg::V(_) => base,
+            VArg::Mask => 1,
+            _ => 0,
+        })
+        .collect();
+    // Positions of the vector register arguments.
+    let vecs: Vec<usize> = (0..v.args.len())
+        .filter(|&k| matches!(v.args[k], VArg::V(_)))
+        .collect();
+    let mut segments = 1;
+    match v.kind {
+        VKind::Config => {}
+        VKind::Load | VKind::Store => {
+            // The element width is in the name: vle32.v, vluxei16.v, vlseg3e8ff.v.
+            let digits = |from: usize| -> i32 {
+                let n: String = name[from..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                n.parse().unwrap_or(8)
+            };
+            let indexed = name.contains("xei") || name.contains("xseg");
+            let eew = match name.rfind('e') {
+                Some(p) if name[p + 1..].starts_with('i') => digits(p + 2),
+                Some(p) => digits(p + 1),
+                None => 8,
+            };
+            let by_width = registers(l + eew.trailing_zeros() as i32 - sew);
+            let fields = match name.find("seg") {
+                Some(p) => digits(p + 3) as u8,
+                None => 1,
+            };
+            let whole = name.starts_with("vl") && name.contains("re") || name.ends_with("r.v");
+            let data = if whole {
+                digits(2) as u8
+            } else if name == "vlm.v" || name == "vsm.v" {
+                1
+            } else if indexed {
+                base * fields
+            } else {
+                by_width * fields
+            };
+            if data > 8 {
+                // More than eight registers: no valid instruction. One group.
+                return Sizes {
+                    dst,
+                    args,
+                    fields: 1,
+                };
+            }
+            if !whole {
+                segments = fields;
+            }
+            if v.kind == VKind::Load {
+                dst = data;
+                for &k in &vecs {
+                    args[k] = by_width;
+                }
+            } else {
+                for (n, &k) in vecs.iter().enumerate() {
+                    args[k] = if n == 0 { data } else { by_width };
+                }
+            }
+        }
+        VKind::Arith => {
+            let narrows = matches!(stem, "vnsrl" | "vnsra" | "vnclip" | "vnclipu" | "vfncvt");
+            let widens = stem.starts_with("vw") || stem.starts_with("vfw");
+            if sfx == "vs" {
+                // A reduction: the result and the start value are one element.
+                dst = 1;
+                if let Some(&k) = vecs.get(1) {
+                    args[k] = 1;
+                }
+            } else if widens {
+                dst = registers(l + 1);
+                if sfx.starts_with('w') {
+                    if let Some(&k) = vecs.first() {
+                        args[k] = registers(l + 1);
+                    }
+                }
+            } else if narrows {
+                if let Some(&k) = vecs.first() {
+                    args[k] = registers(l + 1);
+                }
+            } else if matches!(stem, "vzext" | "vsext") {
+                let by = match sfx {
+                    "vf8" => 3,
+                    "vf4" => 2,
+                    _ => 1,
+                };
+                if let Some(&k) = vecs.first() {
+                    args[k] = registers(l - by);
+                }
+            } else if matches!(name, "vmv.x.s" | "vfmv.f.s") {
+                if let Some(&k) = vecs.first() {
+                    args[k] = 1;
+                }
+            } else if matches!(name, "vmv.s.x" | "vfmv.s.f") {
+                dst = 1;
+            } else if sfx == "mm" || matches!(name, "vmsbf.m" | "vmsif.m" | "vmsof.m") {
+                // Masks: one bit an element, one register.
+                dst = 1;
+                for &k in &vecs {
+                    args[k] = 1;
+                }
+            } else if matches!(name, "vcpop.m" | "vfirst.m" | "viota.m") {
+                if let Some(&k) = vecs.first() {
+                    args[k] = 1;
+                }
+            } else if let Some(n) = stem.strip_prefix("vmv").and_then(|r| r.strip_suffix('r')) {
+                // vmv2r.v and the like: that many registers, whatever the type.
+                let n = n.parse().unwrap_or(1);
+                dst = n;
+                for &k in &vecs {
+                    args[k] = n;
+                }
+            } else if name == "vrgatherei16.vv" {
+                if let Some(&k) = vecs.get(1) {
+                    args[k] = registers(l + 4 - sew);
+                }
+            }
+            // A comparison or a carry-out leaves a mask.
+            if sfx != "mm" && (stem.starts_with("vms") || stem.starts_with("vmf") || stem == "vmadc") {
+                dst = 1;
+            }
+            // The mask or carry that vmerge, vadc, vcompress and their kin name as
+            // their last operand.
+            if sfx.len() >= 2 && sfx.ends_with('m') && sfx != "mm" {
+                if let Some(&k) = vecs.last() {
+                    args[k] = 1;
+                }
+            }
+        }
+    }
+    Sizes {
+        dst,
+        args,
+        fields: segments,
+    }
 }
 
 pub fn decode(w: u32) -> Option<VInsn> {
@@ -270,6 +449,7 @@ const VI: u8 = 4;
 /// OPIVV / OPIVX / OPIVI: (funct6, name, which of them exist, form, immediate unsigned)
 const INT_OPS: &[(u32, &str, u8, Form, bool)] = &[
     (0x00, "vadd", VV | VX | VI, Form::Bin, false),
+    (0x01, "vandn", VV | VX, Form::Bin, false),
     (0x02, "vsub", VV | VX, Form::Bin, false),
     (0x03, "vrsub", VX | VI, Form::Bin, false),
     (0x04, "vminu", VV | VX, Form::Bin, false),
@@ -286,6 +466,9 @@ const INT_OPS: &[(u32, &str, u8, Form, bool)] = &[
     (0x11, "vmadc", VV | VX | VI, Form::CarryOut, false),
     (0x12, "vsbc", VV | VX, Form::WithCarry, false),
     (0x13, "vmsbc", VV | VX, Form::CarryOut, false),
+    // vror.vi has a six-bit amount, whose top bit is the lowest bit of funct6.
+    (0x14, "vror", VV | VX | VI, Form::Bin, true),
+    (0x15, "vrol", VV | VX, Form::Bin, false),
     (0x18, "vmseq", VV | VX | VI, Form::Bin, false),
     (0x19, "vmsne", VV | VX | VI, Form::Bin, false),
     (0x1a, "vmsltu", VV | VX, Form::Bin, false),
@@ -310,6 +493,7 @@ const INT_OPS: &[(u32, &str, u8, Form, bool)] = &[
     (0x2f, "vnclip", VV | VX | VI, Form::Wide, true),
     (0x30, "vwredsumu", VV, Form::Reduce, false),
     (0x31, "vwredsum", VV, Form::Reduce, false),
+    (0x35, "vwsll", VV | VX | VI, Form::Bin, true),
 ];
 
 /// OPMVV / OPMVX: (funct6, name, which exist, form)
@@ -537,8 +721,21 @@ fn arith(w: u32) -> Option<VInsn> {
             }
             return Some(VInsn::new("vmv.s.x", a, Some(VArg::V(vd)), vec![VArg::X(s1)]));
         }
+        (3, 0x15) => {
+            let mut args = vec![VArg::V(vs2), VArg::Imm(32 + s1 as i64)];
+            if !vm {
+                args.push(VArg::Mask);
+            }
+            return Some(VInsn::new("vror.vi", a, Some(VArg::V(vd)), args));
+        }
         (2, 0x12) => {
             let name = match s1 {
+                8 => "vbrev8.v",
+                9 => "vrev8.v",
+                10 => "vbrev.v",
+                12 => "vclz.v",
+                13 => "vctz.v",
+                14 => "vcpop.v",
                 2 => "vzext.vf8",
                 3 => "vsext.vf8",
                 4 => "vzext.vf4",

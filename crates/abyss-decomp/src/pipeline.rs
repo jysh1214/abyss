@@ -190,6 +190,9 @@ pub(crate) fn analyze(
         if opt::split_cond_phis(&mut f) {
             opt::simplify(&mut f);
         }
+        if arch == Arch::Riscv64 && crate::lift_rvv::join_groups(&mut f) {
+            opt::simplify(&mut f);
+        }
         calls::prune_calls(&mut f, arch, types, ctx);
         let ret = calls::analyze_rets(&mut f, arch, types, info);
         opt::dce(&mut f);

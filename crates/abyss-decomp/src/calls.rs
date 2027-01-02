@@ -457,6 +457,15 @@ fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
             }
             q
         }
+        // Cut down to a byte or a halfword, the entry value is not what it was: that
+        // is a result. (Cut to 32 bits and extended again it is how unoptimized code
+        // reloads an `int` argument, which says nothing.)
+        Op::Trunc if f.ty(v).bits() < 32 && f.ty(v) != Ty::I1 => {
+            match ret_quality(f, arch, f.arg(v, 0), seen) {
+                0 => 0,
+                _ => 2,
+            }
+        }
         Op::Zext | Op::Sext | Op::Trunc | Op::VecFrom | Op::VecTo => {
             ret_quality(f, arch, f.arg(v, 0), seen)
         }

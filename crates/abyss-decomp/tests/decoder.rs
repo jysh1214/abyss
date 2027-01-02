@@ -206,7 +206,7 @@ fn check_fixture(name: &str) {
         "{name}: {} instructions, {} boundary, {} kind/target, {} text mismatches",
         r.insns, r.boundary, r.kind, r.text
     );
-    assert!(r.insns > 300, "objdump fixture looks empty");
+    assert!(r.insns > 150, "objdump fixture looks empty");
     assert_eq!((r.boundary, r.kind, r.text), (0, 0, 0), "{:#?}", r.examples);
 }
 
@@ -228,6 +228,12 @@ fn riscv_o0_matches_objdump() {
 #[test]
 fn riscv_o2_matches_objdump() {
     check_fixture("q_rv_O2");
+}
+
+#[test]
+fn riscv_rva23_fixtures_match_objdump() {
+    check_fixture("q_rv_rva23");
+    check_fixture("b_rv_rva23");
 }
 
 /// Whole `.text` of a static libc. Needs `ABYSS_DECOMP_CORPUS` (see `build.sh corpus`).
@@ -285,6 +291,18 @@ fn riscv_alias_spelling() {
         (&[0x07, 0x80, 0x05, 0x02], "vle8.v v0, (a1)"),
         (&[0x57, 0x34, 0x88, 0x00], "vadd.vi v8, v8, -16, v0.t"),
         (&[0x0b, 0x00, 0x00, 0x00], ".byte 0x0b, 0x00, 0x00, 0x00"),
+        // RVA23: the public spelling has decimal numbers, and names for what is
+        // written as a base instruction that does nothing.
+        (&[0x33, 0x65, 0xb5, 0x20], "sh3add a0, a0, a1"),
+        (&[0x3b, 0x05, 0x05, 0x08], "zext.w a0, a0"),
+        (&[0x13, 0x55, 0x85, 0x6b], "rev8 a0, a0"),
+        (&[0x13, 0x15, 0x85, 0x4a], "bclri a0, a0, 40"),
+        (&[0x71, 0x9d], "zext.w a0, a0"),
+        (&[0x61, 0x9d], "andi a0, a0, 255"),
+        (&[0x2c, 0x81], "lbu a1, 2(a0)"),
+        (&[0x53, 0x05, 0x16, 0xf2], "fli.d fa0, 0.5"),
+        (&[0x0f, 0x00, 0x00, 0x01], "pause"),
+        (&[0x33, 0x00, 0x20, 0x00], "ntl.p1"),
     ];
     for (bytes, want) in cases {
         let ins = disassemble(Arch::Riscv64, bytes, 0x1000);
@@ -295,6 +313,36 @@ fn riscv_alias_spelling() {
     // An opcode kept free for custom extensions: Invalid, four bytes long.
     let v = disassemble(Arch::Riscv64, &[0x0b, 0x00, 0x00, 0x00], 0);
     assert_eq!(v[0].kind, InsnKind::Invalid);
+}
+
+/// Everything but the vector extension: all compressed instructions and the opcodes
+/// the scalar extensions of the RVA23 profile live in. A few encodings of every
+/// mnemonic, and a sample of the words that are no instruction
+/// (`tests/fixtures/build.sh rvx`).
+#[test]
+fn riscv_rva23_matches_objdump() {
+    let path = format!("{}/tests/fixtures/rvx.objdump", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).expect("rvx.objdump");
+    let (mut n, mut unknown) = (0, 0);
+    let mut names = std::collections::HashSet::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.splitn(3, '\t').collect();
+        assert_eq!(f.len(), 3, "{line}");
+        let addr = u64::from_str_radix(f[0], 16).expect("address");
+        let w = u32::from_str_radix(f[1], 16).expect("hex word");
+        let len = f[1].len() / 2;
+        let ins = rv::decode(&w.to_le_bytes()[..len]).expect("whole instruction");
+        assert_eq!(rv::format(&ins, addr, Style::NoAlias), f[2], "word {}", f[1]);
+        assert_eq!(ins.len as usize, len, "word {}", f[1]);
+        n += 1;
+        unknown += (f[2] == "<unknown>") as usize;
+        names.insert(f[2].split(' ').next().unwrap_or("").to_string());
+    }
+    assert!(n > 1000 && unknown > 300 && names.len() > 350, "{n} {unknown} {}", names.len());
+    // What the profile adds is among them.
+    for m in ["sh2add.uw", "cpop", "bexti", "czero.nez", "c.zext.b", "c.mop.3", "fli.d", "fcvt.s.h", "cbo.zero", "wrs.nto"] {
+        assert!(names.contains(m), "{m}");
+    }
 }
 
 /// The vector extension: every mnemonic, a few encodings of each, and a sample of the

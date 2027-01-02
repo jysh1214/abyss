@@ -71,7 +71,7 @@ plugin/abyss_qemu.c       QEMU TCG plugin: instruction-count sampling with call 
 crates/abyss-db           schema, queries shared by CLI and TUI, project layout
 crates/abyss-elf          ELF, symbols, PLT, DWARF -> functions, variables, types, lines
 crates/abyss-index        binaries and fragments -> report rows
-crates/abyss-decomp       disassembler and decompiler (x86-64, RV64GCV)
+crates/abyss-decomp       disassembler and decompiler (x86-64, RISC-V RVA23)
 crates/abyss-gdb          GDB/MI driver, recorded runs, serving of long-running programs,
                           sanitizer report parser, sessions
 crates/abyss-prof         perf and QEMU profile import
@@ -302,14 +302,24 @@ of the IR, so data flow stays exact even where the operation is only a name.
   what is left is the arithmetic. No stack depth has to be known, so code that
   branches with values on the stack needs nothing special.
 - **RISC-V `vl` is a location.** `vsetvli` produces it and every vector operation takes
-  it. The type setting (`vtype`) is followed along the control flow only to know
-  whether an instruction keeps part of its destination.
+  it. The type setting (`vtype`) is followed along the control flow to know two things
+  about each instruction: whether it keeps part of its destination, and how many
+  registers each of its operands is.
+- **Every RISC-V vector register is a location, a register group is one value.**
+  Writing a group puts the value in the first register and "part k of it" in the
+  others; reading a group collects its registers, and after SSA construction that
+  collection is replaced by the one value wherever the registers still hold its parts
+  (through phis too). What is left is the code that really mixes group sizes.
 - **A test that only sets flags is two named conditions**, one for ZF and one for CF
   (`ptest_zf(a, b)`), from which the branch behind it picks.
 
-The RISC-V vector decoder is checked against `llvm-objdump` on every encoding of the
-extension's opcodes that selects a different instruction or operand layout
-(`tests/fixtures/build.sh rvv`, 125,308 words; 2,971 of them are checked in).
+The RISC-V decoder is checked against `llvm-objdump` with the RVA23 extensions switched
+on, word by word: every 16-bit instruction, and every encoding of the 32-bit opcodes
+that selects a different instruction or operand layout (`tests/fixtures/build.sh rvx`,
+608,073 words, and `build.sh rvv` for the vector extension, 125,308 words; about
+4,000 of them are checked in). What the scalar extensions compute is checked by the
+differential test on `tests/fixtures/rva23.c`, which has a function for each kind of
+instruction.
 
 Before that, the control-flow graph ends a block at a call to a function that cannot
 return. Imported ones are known by name; for a function in the same file,

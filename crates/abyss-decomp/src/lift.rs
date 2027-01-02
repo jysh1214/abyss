@@ -200,6 +200,9 @@ pub(crate) struct Lifter<'a> {
     /// The RISC-V vector type setting (`vtype`) in force at this instruction, where
     /// every way here agrees on it.
     pub rvv_type: Option<u16>,
+    /// A vector instruction was lifted without knowing the type setting, so without
+    /// knowing how many registers its operands are.
+    pub rvv_blind: bool,
     /// Width in bits of the widest x86 vector register the function names (128 when
     /// it names none wider than xmm).
     pub vec_bits: u32,
@@ -546,6 +549,7 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         uses_rvv,
         rvv_keep: rvv.keep,
         rvv_type: None,
+        rvv_blind: false,
         vec_bits,
     };
     let rvv_types = if uses_rvv {
@@ -553,11 +557,7 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
     } else {
         Vec::new()
     };
-    if let Some((a, b)) = rvv.overlap() {
-        l.warnings.push(format!(
-            "vector registers v{a} and v{b} can be one register group here: an instruction that works on the group is shown as working on v{a} alone"
-        ));
-    }
+
     if inp.cfg.blocks.is_empty() {
         l.f.blocks[0].term = Term::Trap;
         return Lifted {
@@ -709,6 +709,13 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         l.f.blocks[b as usize].term = term;
     }
     l.f.recompute_preds();
+    if l.rvv_blind {
+        if let Some((a, b)) = rvv.overlap() {
+            l.warnings.push(format!(
+                "the vector type setting is not known everywhere, and v{a} and v{b} can be one register group: an instruction on the group is shown as working on v{a} alone there"
+            ));
+        }
+    }
     Lifted {
         f: l.f,
         unlifted: l.unlifted,
