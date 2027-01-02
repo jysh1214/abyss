@@ -16,6 +16,8 @@ pub struct RunArgs {
     pub revision: Option<String>,
     pub variant: Option<String>,
     pub probes: Vec<String>,
+    /// What `--syscall` was given, one entry for each time.
+    pub syscalls: Vec<String>,
     pub timeout: f64,
     pub max_hits: usize,
     pub env: Vec<String>,
@@ -397,7 +399,10 @@ pub fn cmd_run(project: &Project, out: &Out, args: &RunArgs) -> Result<()> {
     }
     let db = project.open_db()?;
     let resolved = resolve_program(project, &db, args.revision.as_deref(), args.variant.as_deref(), &args.command[0])?;
-    let probes: Vec<ProbeSpec> = args.probes.iter().map(|p| ProbeSpec::parse(p)).collect::<Result<_>>()?;
+    let mut probes: Vec<ProbeSpec> = args.probes.iter().map(|p| ProbeSpec::parse(p)).collect::<Result<_>>()?;
+    for names in &args.syscalls {
+        probes.push(ProbeSpec::syscalls(names)?);
+    }
     let env: Vec<(String, String)> = args
         .env
         .iter()
@@ -576,7 +581,9 @@ fn report(
                 })
                 .collect();
             let table = abyss_db::Table { cols, rows, more: 0 };
-            for line in table.render(48).lines() {
+            // A system call is read whole or not at all: its arguments are the point.
+            let width = if probe.spec.syscalls.is_some() { 110 } else { 48 };
+            for line in table.render(width).lines() {
                 println!("  {line}");
             }
             if probe.hits.len() > shown {

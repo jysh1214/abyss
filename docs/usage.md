@@ -246,6 +246,41 @@ The location is `file:line` or a function; the expressions are in the program's
 language; `if` adds a condition. That is one command for what would be a
 break/print/continue loop in a debugger.
 
+A probe can also record the system calls of the program: what it asked of the kernel,
+with what arguments, and what it got back.
+
+```sh
+abyss run --syscall openat -- app --input data.bin         # which files, and which were not there
+abyss run --syscall group:network --syscall write -- app   # two probes in one run
+abyss run --syscall all --max-hits 2000 -- app
+```
+
+```
+[probe 3 at syscall openat]
+  4 hits
+  seq  call                                                result
+    1  openat(AT_FDCWD, "/etc/ld.so.cache", 0x80000, 0)    3
+    2  openat(AT_FDCWD, "/usr/lib/libc.so.6", 0x80000, 0)  3
+    3  openat(AT_FDCWD, "/etc/app.conf", 0, 0)             -1 ENOENT
+    4  openat(AT_FDCWD, "data.bin", 0, 0)                  3
+```
+
+- The names are the kernel's, not the C library's: `open` in the source is `openat`
+  here, and on RISC-V there is no other. A group stands for all its calls:
+  `group:file`, and `descriptor`, `network`, `process`, `memory`, `signal`, `ipc`.
+  `all` is every call. Which names exist, GDB says: a name it does not know is
+  reported and the probe is not placed.
+- The calls are those of the whole process from its first instruction, so the dynamic
+  loader finding the libraries comes first.
+- A path is shown as the string, flags as a number, a structure as its address. An
+  error is `-1` and its name. A call the program was still in when the run ended was
+  `not seen to return`.
+- It is a probe like the others: `--max-hits` bounds it, after which the program runs
+  on undisturbed, and `abyss probe <id>` lists the calls with the thread of each.
+- A program in the emulator (`-V ...@riscv64`) is not stopped for this. Its calls come
+  from the emulator's own log and read as the emulator writes them:
+  `openat(AT_FDCWD,"/etc/app.conf",O_RDONLY)`.
+
 ## Debug sessions
 
 When stepping is what you need, `abyss dbg` keeps a GDB session alive between commands:

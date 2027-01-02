@@ -15,6 +15,7 @@ analyzer, a profiler, a disassembler and a decompiler:
 | Coverage: lines, functions and branches a workload executes | clang source-based coverage, a build variant of its own | yes |
 | Crashes and hangs with stack and locals | GDB | yes |
 | Values at chosen points of a run (probes) | GDB | yes |
+| System calls with their arguments and results | GDB; the emulator's log for emulated RISC-V | yes |
 | Profiles | `perf` (native), a QEMU plugin (emulated RISC-V), or imported `perf script` text | yes |
 | Disassembly and pseudo-C | built-in, x86-64 and RISC-V (RVA23) | no |
 

@@ -61,6 +61,7 @@ variables at that moment; see `abyss finding <id>`.
 
   abyss run -V asan -- demo overflow
   abyss run --probe 'vec_push: v->len, v->cap if v->len == v->cap' -- demo dot 100
+  abyss run --syscall openat -- demo dot 100        # which files it opened, and which were not there
 
 A program that does not end by itself (a daemon, a server) is served and then asked to
 stop, instead of being recorded as a hang. Start it with its foreground option:
@@ -76,9 +77,14 @@ process id; its output is kept next to the program's.
   Not for a program built for another architecture: the emulator cannot do that check.
 - Coverage: a run of the cov variant records which lines, functions and branches it
   executed, also when it crashes or is stopped; see `abyss cov`.
+- System calls: --syscall records what the program asks of the kernel, each call with
+  its arguments and its result. It takes the kernel's names (openat,connect), a group
+  (group:file, or descriptor, network, process, memory, signal, ipc), or all. It is a
+  probe like the others: --max-hits bounds it and `abyss probe <id>` lists it.
 - Only the process abyss starts is followed, not processes it forks.
 - A variant built for another architecture runs in the configured emulator. A program that
-  hangs there is recorded without a stack, because the emulator cannot be interrupted.";
+  hangs there is recorded without a stack, because the emulator cannot be interrupted.
+  Its system calls are read from the emulator's own log, as the emulator writes them.";
 
 const COV_HELP: &str = "Coverage comes from a variant of its own, built to count what runs:
 
@@ -294,6 +300,11 @@ enum Cmd {
         /// Record values at a location: 'file.c:42: expr, expr [if condition]' (repeatable)
         #[arg(long = "probe", value_name = "SPEC")]
         probes: Vec<String>,
+        /// Record the system calls the program makes, with arguments and results: names
+        /// (openat,connect), group:file (or descriptor, network, process, memory, signal,
+        /// ipc), or all (repeatable)
+        #[arg(long = "syscall", value_name = "NAMES")]
+        syscalls: Vec<String>,
         /// Seconds before the run is interrupted and recorded as a hang; with --while and
         /// no --for, the most the command may take
         #[arg(long, default_value_t = 60.0)]
@@ -630,8 +641,19 @@ fn dispatch(cli: Cli) -> Result<i32> {
         Cmd::Record { name } => show::record(&project, &sel, &out, &name)?,
         Cmd::Globals { grep } => show::globals(&project, &sel, &out, grep.as_deref())?,
         Cmd::Calls { function, callers, source } => show::calls(&project, &sel, &out, &function, callers, &source)?,
-        Cmd::Run { probes, timeout, max_hits, env, stdin, serve, command } => {
-            let args = run::RunArgs { revision: cli.rev.clone(), variant: cli.variant.clone(), probes, timeout, max_hits, env, stdin, serve, command };
+        Cmd::Run { probes, syscalls, timeout, max_hits, env, stdin, serve, command } => {
+            let args = run::RunArgs {
+                revision: cli.rev.clone(),
+                variant: cli.variant.clone(),
+                probes,
+                syscalls,
+                timeout,
+                max_hits,
+                env,
+                stdin,
+                serve,
+                command,
+            };
             run::cmd_run(&project, &out, &args)?
         }
         Cmd::Dbg { session, words } => {

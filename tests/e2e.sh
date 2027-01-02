@@ -31,10 +31,12 @@ leaky=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-leak.XXXXXX")
 vectors=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rvv.XXXXXX")
 # Defects that only the further checks of the asan variant report.
 checking=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-checks.XXXXXX")
+# A program whose system calls are recorded.
+calling=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-syscalls.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors" "$checking"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors" "$checking" "$calling"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -448,6 +450,53 @@ run "checks other variant" "$abyss" build --check vptr -- true;              has
 run "checks unknown" "$abyss" build -V asan --check memory -- true;          has 'unknown check .memory.'; has 'auto-var-init'
 if [ -n "$riscv" ] && "$abyss" doctor | grep -Eq 'ok +sanitizer runtime \(riscv64\)'; then
     checks asan@riscv64
+fi
+
+# ---- system calls as a probe: what the program asked of the kernel and what came back.
+# Run directly, GDB stops the program at each call; in the emulator the calls are read
+# from the emulator's own log, and the program is not stopped.
+cp "$here"/tests/syscalls/files.c "$calling"/
+cd "$calling" || exit 2
+build_calls='mkdir -p {build} && $CC -O1 -pthread files.c -o {build}/files'
+if [ -n "$riscv" ]; then
+    run "syscall init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+else
+    run "syscall init" "$abyss" init --clang "$clang"
+fi
+ok
+run "syscall build" "$abyss" build --no-analyze -- sh -c "$build_calls";   ok; has 'indexed .*files'
+run "syscall files" "$abyss" run --syscall openat -- files
+has 'exited with status 0'; has 'probe [0-9]+ at syscall openat'; has 'files done'
+has 'openat\(AT_FDCWD, "/nonexistent/abyss-e2e", 0, 0\) +-1 ENOENT'; has 'openat\(AT_FDCWD, "/dev/null", 0x1, 0\) +[0-9]+$'
+calls_id=$(printf '%s\n' "$out" | sed -n 's/^\[probe \([0-9]*\) at syscall openat\]$/\1/p')
+run "syscall listed" "$abyss" --wide probe "${calls_id:-0}"
+ok; has 'seq +thread +call +result'; has ' 1 +openat\(AT_FDCWD, "/nonexistent/abyss-e2e", 0, 0\) +-1 ENOENT'
+run "syscall two probes" "$abyss" run --syscall write,close --syscall group:process -- files
+has 'probe [0-9]+ at syscall write,close'; has 'write\([0-9]+, 0x[0-9a-f]+, 4\) +4$'; has 'close\([0-9]+\) +0$'
+has 'probe [0-9]+ at syscall group:process'; has 'exit_group\(0\) +does not return'
+run "syscall limit" "$abyss" run --syscall all --max-hits 3 -- files
+has 'exited with status 0'; has '3 hits \(recorded the first 3; raise --max-hits for more\)'
+run "syscall unknown" "$abyss" run --syscall openat,nosuchcall -- files;   has "not placed: Unknown syscall name 'nosuchcall'"
+run "syscall and a probe" "$abyss" run --syscall openat --probe 'use_files: unused' -- files
+has 'probe [0-9]+ at use_files'; has '1 hits'; has '"/dev/null"'
+run "syscall threads" "$abyss" run --syscall openat,write -- files threads
+has 'exited with status 0'; has 'files done'
+run "syscall threads listed" "$abyss" --wide query "SELECT h.thread, count(*) FROM probe_hit h WHERE h.probe_id = (SELECT max(id) FROM probe) AND json_extract(h.vals, '\$[0]') LIKE 'write(%, 4)' AND json_extract(h.vals, '\$[1]') = '4' GROUP BY h.thread"
+has '^ *2 +1$'; has '^ *3 +1$'
+if [ -n "$riscv" ]; then
+    run "syscall build riscv" "$abyss" build -V plain@riscv64 --no-analyze -- sh -c "$build_calls"; ok
+    run "riscv syscall files" "$abyss" run -V plain@riscv64 --syscall openat -- files
+    has 'exited with status 0'; has 'files done'
+    has 'openat\(AT_FDCWD,"/nonexistent/abyss-e2e",O_RDONLY\) +-1 ENOENT'; has 'openat\(AT_FDCWD,"/dev/null",O_WRONLY\) +[0-9]+$'
+    run "riscv syscall groups" "$abyss" run -V plain@riscv64 --syscall write,close --syscall group:process -- files
+    has 'write\([0-9]+,0x[0-9a-f]+,4\) +4$'; has 'exit_group\(0\) +does not return'
+    run "riscv syscall limit" "$abyss" run -V plain@riscv64 --syscall all --max-hits 3 -- files
+    has '3 hits \(recorded the first 3; raise --max-hits for more\)'
+    run "riscv syscall unknown" "$abyss" run -V plain@riscv64 --syscall nosuchcall -- files; has "not placed: Unknown syscall name"
+    # Two threads in the emulator: the program runs as it would without the probe.
+    run "riscv syscall threads" "$abyss" run -V plain@riscv64 --syscall openat,write -- files threads
+    has 'exited with status 0'; has 'files done'; has '"/dev/null"'
+    run "riscv syscall log removed" sh -c 'ls .abyss/runs/*/syscalls.log 2>/dev/null | wc -l';  has '^0$'
 fi
 
 # ---- riscv64 built for the RVA23 profile: the vector extension, bit manipulation and

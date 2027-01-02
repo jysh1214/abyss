@@ -7,6 +7,7 @@
 
 use crate::mi::{Frame, Gdb, Stop};
 use crate::sanitizer;
+use crate::syscall;
 use crate::serve::{Driver, Serve, Served, Step};
 use abyss_db::{NewFinding, NewFrame};
 use anyhow::{anyhow, bail, Context, Result};
@@ -30,9 +31,29 @@ pub struct ProbeSpec {
     pub exprs: Vec<String>,
     /// Only record hits for which this expression is true.
     pub condition: Option<String>,
+    /// For a probe of system calls, which ones: names and groups as GDB's
+    /// `catch syscall` takes them, or none at all for every call. Then `location` only
+    /// names the probe and `exprs` its two columns.
+    pub syscalls: Option<Vec<String>>,
 }
 
 impl ProbeSpec {
+    /// A probe that records system calls: `openat,connect`, `group:file`, or `all`.
+    /// Whether a name exists is GDB's to say, when the probe is placed.
+    pub fn syscalls(names: &str) -> Result<ProbeSpec> {
+        let wanted: Vec<String> = names.split([',', ' ']).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect();
+        if wanted.is_empty() {
+            bail!("no system call named (expected names such as `openat,connect`, `group:file`, or `all`)");
+        }
+        let every = wanted.iter().any(|n| n == "all");
+        Ok(ProbeSpec {
+            location: format!("syscall {}", if every { "all".to_string() } else { wanted.join(",") }),
+            exprs: vec!["call".into(), "result".into()],
+            condition: None,
+            syscalls: Some(if every { Vec::new() } else { wanted }),
+        })
+    }
+
     /// `LOCATION: expr, expr [if CONDITION]`, e.g. `vec.c:35: i, sum if i > 100`.
     pub fn parse(text: &str) -> Result<ProbeSpec> {
         // The location may itself contain one colon (file:line); expressions follow ": ".
@@ -47,7 +68,7 @@ impl ProbeSpec {
             Some((e, c)) => (e, Some(c.trim().to_string())),
             None => (rest, None),
         };
-        Ok(ProbeSpec { location: location.to_string(), exprs: split_exprs(exprs_text), condition })
+        Ok(ProbeSpec { location: location.to_string(), exprs: split_exprs(exprs_text), condition, syscalls: None })
     }
 }
 
@@ -492,6 +513,9 @@ pub struct Started {
     pub remote: bool,
     /// Breakpoint at the start of the leak check, when leaks are looked for.
     pub leak_check: Option<i64>,
+    /// Where the emulator logs the system calls of the program, when a probe asks for
+    /// them: under an emulator they are read from there and not through GDB.
+    pub syscall_log: Option<PathBuf>,
 }
 
 /// Start GDB, load the program and get it ready to run: arguments, environment and
@@ -520,6 +544,7 @@ pub fn start(req: &RunRequest) -> Result<Started> {
         }
     }
     let env = sanitizer_env(req, &req.scratch, symbolizer.as_deref(), leak_check.is_some());
+    let syscall_log = (remote && req.probes.iter().any(|p| p.syscalls.is_some())).then(|| req.scratch.join("syscalls.log"));
 
     let mut qemu = QemuGuard(None);
     match &req.launcher {
@@ -542,6 +567,9 @@ pub fn start(req: &RunRequest) -> Result<Started> {
             let port = free_port()?;
             let mut cmd = Command::new(emulator);
             cmd.arg("-g").arg(port.to_string());
+            if let Some(log) = &syscall_log {
+                cmd.arg("-strace").arg("-D").arg(log);
+            }
             if let Some(s) = sysroot {
                 cmd.arg("-L").arg(s);
             }
@@ -574,7 +602,7 @@ pub fn start(req: &RunRequest) -> Result<Started> {
             let _ = gdb.wait_stop(Duration::from_millis(200));
         }
     }
-    Ok(Started { gdb, qemu, stdout_path, stderr_path, remote, leak_check })
+    Ok(Started { gdb, qemu, stdout_path, stderr_path, remote, leak_check, syscall_log })
 }
 
 /// A profile taken by interrupting the program at a fixed interval and reading its stack.
@@ -689,7 +717,7 @@ pub fn sample_run(req: &RunRequest, interval: Duration) -> Result<SampledRun> {
 }
 
 pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
-    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote, leak_check } = start(req)?;
+    let Started { mut gdb, mut qemu, stdout_path, stderr_path, remote, leak_check, syscall_log } = start(req)?;
     let mut outcome = RunOutcome { status: "error".into(), ..Default::default() };
     let started = Instant::now();
 
@@ -701,8 +729,31 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
             bps.push((n, Bp::Main));
         }
     }
+    // Catchpoints of the probes that record system calls, and for each thread the call
+    // it is in: (probe, index of its hit), to be completed when the call returns. Under
+    // an emulator the calls come from its log afterwards; GDB only says which calls the
+    // names and groups stand for.
+    let mut catches: Vec<(i64, usize)> = Vec::new();
+    let mut in_call: std::collections::HashMap<i64, (usize, usize)> = std::collections::HashMap::new();
+    let mut logged: Vec<(usize, Vec<(String, i64)>)> = Vec::new();
     for (i, spec) in req.probes.iter().enumerate() {
         let mut result = ProbeResult { spec: spec.clone(), hits: Vec::new(), total_hits: 0, truncated: false, error: None };
+        if let Some(names) = &spec.syscalls {
+            // MI has no command for this one; the console command says which number it got.
+            match gdb.console(&format!("catch syscall {}", names.join(" "))) {
+                Ok(said) => match said.split("Catchpoint ").nth(1).and_then(|rest| rest.split_whitespace().next()?.parse::<i64>().ok()) {
+                    Some(n) if syscall_log.is_some() => {
+                        let _ = gdb.cmd(&format!("-break-delete {n}"));
+                        logged.push((i, syscall::catch_names(&said)));
+                    }
+                    Some(n) => catches.push((n, i)),
+                    None => result.error = Some(format!("gdb did not say which catchpoint it made: {}", said.trim())),
+                },
+                Err(e) => result.error = Some(e.to_string()),
+            }
+            outcome.probes.push(result);
+            continue;
+        }
         let condition = spec.condition.as_ref().map(|c| format!("-c {} ", crate::mi::quote(c))).unwrap_or_default();
         match gdb.cmd(&format!("-break-insert -f {condition}{}", crate::mi::quote(&spec.location))) {
             Ok(r) => match r.data.get("bkpt") {
@@ -868,6 +919,46 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
                 }
                 // Anything else is the program's own business: deliver it and go on.
             }
+            "syscall-entry" => {
+                let thread = stop.thread.unwrap_or(1);
+                if let Some(&(catchpoint, i)) = stop.breakpoint.and_then(|n| catches.iter().find(|(id, _)| *id == n)) {
+                    let probe = &mut outcome.probes[i];
+                    if probe.hits.len() >= req.max_hits {
+                        probe.truncated = true;
+                        let _ = gdb.cmd(&format!("-break-delete {catchpoint}"));
+                    } else {
+                        let name = syscall_name(&stop);
+                        let call = match syscall_registers(&stop) {
+                            Some((arguments, _)) => match syscall::parse_values(&gdb.eval(arguments)) {
+                                Some(values) => syscall::call_text(&name, &values, |address| {
+                                    syscall::quoted(&gdb.eval(&format!("(char *){address}")))
+                                }),
+                                None => format!("{name}(?)"),
+                            },
+                            None => format!("{name}(?)"),
+                        };
+                        let gone = syscall::never_returns(&name);
+                        let probe = &mut outcome.probes[i];
+                        probe.total_hits += 1;
+                        probe.hits.push(Hit {
+                            thread,
+                            values: vec![call, if gone { syscall::ENDS.into() } else { syscall::NO_RETURN.into() }],
+                        });
+                        if !gone {
+                            in_call.insert(thread, (i, probe.hits.len() - 1));
+                        }
+                    }
+                }
+            }
+            "syscall-return" => {
+                if let Some((i, hit)) = in_call.remove(&stop.thread.unwrap_or(1)) {
+                    let value = syscall_registers(&stop).and_then(|(_, result)| gdb.eval(result).trim().parse::<i64>().ok());
+                    outcome.probes[i].hits[hit].values[1] = match value {
+                        Some(v) => syscall::result_text(&syscall_name(&stop), v),
+                        None => syscall::UNCERTAIN.into(),
+                    };
+                }
+            }
             _ => {}
         }
         if let Err(e) = gdb.cmd_timeout(&resume_command(driver.as_ref(), &stop), Duration::from_secs(30)) {
@@ -877,6 +968,11 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
     }
     gdb.shutdown();
     drop(qemu);
+    if let Some(log) = &syscall_log {
+        read_syscall_log(log, &logged, req.max_hits, &mut outcome.probes);
+        // The calls are in the report now; the log can be very long.
+        let _ = std::fs::remove_file(log);
+    }
     if let Some(pid) = let_go {
         // The program is on its own now: the leak check, then the rest of its exit.
         let limit = deadline.saturating_duration_since(Instant::now()).max(Duration::from_secs(30));
@@ -995,6 +1091,69 @@ pub fn record_run(req: &RunRequest) -> Result<RunOutcome> {
         outcome.status = "sanitizer".into();
     }
     Ok(outcome)
+}
+
+/// The name GDB gives the system call of a stop, or its number where it has none.
+fn syscall_name(stop: &Stop) -> String {
+    match stop.raw.str("syscall-name") {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => format!("syscall_{}", stop.raw.int("syscall-number").unwrap_or(-1)),
+    }
+}
+
+/// The registers with the arguments and the result, for the architecture of the stop.
+fn syscall_registers(stop: &Stop) -> Option<(&'static str, &'static str)> {
+    syscall::registers(stop.raw.get("frame")?.str("arch")?)
+}
+
+/// Fill the probes of system calls of a program that ran in an emulator from the log
+/// the emulator kept. Each probe has the calls GDB listed for its names; none listed
+/// means every call.
+fn read_syscall_log(path: &Path, logged: &[(usize, Vec<(String, i64)>)], max_hits: usize, probes: &mut [ProbeResult]) {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else {
+        for (i, _) in logged {
+            probes[*i].error = Some("the emulator kept no log of system calls (its -strace and -D options)".into());
+        }
+        return;
+    };
+    let selects = |names: &[(String, i64)], name: &str| names.is_empty() || names.iter().any(|(n, _)| n == name);
+    let numbers: Vec<(String, i64)> = logged.iter().flat_map(|(_, names)| names.iter().cloned()).collect();
+    // How many calls each probe has taken, and whether it had to leave one.
+    let taken = std::cell::RefCell::new(vec![(0usize, false); logged.len()]);
+    let mut log = syscall::EmulatorLog::new(&numbers, |name| {
+        let mut taken = taken.borrow_mut();
+        let mut kept = false;
+        for (slot, (_, names)) in taken.iter_mut().zip(logged) {
+            if selects(names, name) {
+                if slot.0 < max_hits {
+                    slot.0 += 1;
+                    kept = true;
+                } else {
+                    slot.1 = true;
+                }
+            }
+        }
+        kept
+    });
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        log.line(&line);
+        // Every probe has its fill and their calls have their results: the rest of a
+        // long log changes nothing.
+        if log.waiting() == 0 && taken.borrow().iter().all(|(_, full)| *full) {
+            break;
+        }
+    }
+    let calls = log.finish();
+    for (slot, (i, names)) in logged.iter().enumerate() {
+        let probe = &mut probes[*i];
+        for call in calls.iter().filter(|c| selects(names, &c.name)).take(max_hits) {
+            probe.hits.push(Hit { thread: call.thread, values: vec![call.call.clone(), call.result.clone()] });
+        }
+        probe.total_hits = probe.hits.len();
+        probe.truncated = taken.borrow()[slot].1;
+    }
 }
 
 /// Shared libraries loaded so far. Returns false when the list is not available yet.

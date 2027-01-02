@@ -39,6 +39,23 @@ tool at the moment they matter; they are collected here so they can be read in a
 - UBSan findings get the local variables of the faulting frame for the first 20 reports
   of a run only.
 
+## System calls
+
+- Run directly, the program is stopped twice for every call that is recorded, where it
+  is made and where it returns. A program that makes very many is slow until the probe
+  has its `--max-hits`; from then on it is not stopped.
+- abyss knows what the arguments of about 150 common calls are. Any other call is shown
+  with the six argument registers as numbers, whatever it takes. What an argument
+  points to is shown only where it is a path.
+- In the emulator the calls come from its log (`qemu -strace`), which names the thread
+  of a call but not of a result. With several threads abyss works out whose a result
+  is from what each thread does next; where the log leaves that open the result is
+  `?`. It is never a guess.
+- The emulator logs every call of the program, recorded or not. A program that makes
+  millions runs slower for it, and the log is that long while the run lasts; it is
+  removed afterwards.
+- As with everything a run records, only the process abyss starts is looked at.
+
 ## Checks of the asan variant
 
 - The type check of C++ objects (`vptr`) is left out of code compiled with `-fno-rtti`,
@@ -99,6 +116,12 @@ tool at the moment they matter; they are collected here so they can be read in a
   cannot interrupt a running program, so a hang is recorded without a stack and
   `dbg interrupt` is unavailable. The same goes for a served program that ignores the
   stop signal.
+- Probes and debug sessions stop the program through that stub, and it does not hold a
+  program with several threads still the way a debugger on the machine does. A probe
+  that more than one thread reaches has ended such runs in a crash or not at all: every
+  one of twelve runs of a program whose two threads passed the probe three times each,
+  one of twelve when each thread passed it once. System calls are not recorded that
+  way, for this reason, and are not affected.
 - Sanitizer and coverage variants need compiler-rt for riscv64 in the LLVM install
   (`tools/riscv64-compiler-rt.sh`). ASan, UBSan, TSan and coverage then work under QEMU.
 - On a RISC-V host: abyss itself builds for riscv64, and reading a report, disassembly,

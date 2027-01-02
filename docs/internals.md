@@ -31,7 +31,7 @@ abyss tui                      the same queries                           <-  re
 coverage tables, which schema version 2 added. `abyss schema` prints the tables of a
 report. A report of version 1 is still read; a writer adds the new tables to it.
 
-Two things a run does besides what GDB sees:
+Three things a run does besides what GDB sees:
 
 - **Leaks (asan variant, native).** LeakSanitizer finds leaks at exit by stopping the
   program's threads with ptrace, which fails while GDB holds them. So the run has a
@@ -39,6 +39,20 @@ Two things a run does besides what GDB sees:
   detaches and ends, the program finishes by itself, and its leak report is read from
   the sanitizer's log like every other report. `exitcode=0` keeps LeakSanitizer from
   replacing the program's exit status and from skipping its output.
+- **System calls (`--syscall`).** Run directly, they are a catchpoint of GDB
+  (`catch syscall`): the program stops where a call is made and where it returns, GDB
+  names the call, and the arguments and the result are read from the registers
+  (`crates/abyss-gdb/src/syscall.rs` has which ones, what the arguments of the common
+  calls are, and the names of the errors). In an emulator that does not work: where
+  QEMU reports the return it has not put the result into the register yet, and getting
+  there by a single step, which GDB does on RISC-V with a breakpoint where it expects
+  the program to go next, goes wrong when that depends on the result, and hangs with
+  several threads. So the emulator is started with `-strace -D <file>` and the program
+  is not stopped at all; GDB is only asked which calls the names and groups stand for.
+  The log has the thread of each call but not of each result. `EmulatorLog` finds the
+  owner from what follows: a thread cannot make its next call before the last one
+  returned, so that result is among those printed in between, and where one is left
+  it is that one.
 - **Coverage (cov variant).** The variant is compiled with
   `-fprofile-instr-generate -fcoverage-mapping -mllvm -runtime-counter-relocation`, and
   the run sets `LLVM_PROFILE_FILE=...%c`: the counters are a memory-mapped file that
@@ -285,7 +299,8 @@ variants, runs it under GDB, profiles it, opens a debug session, and checks what
 reports. It copies the report directory elsewhere, puts the project out of reach, and
 checks that the copy alone prints exactly what was printed at home. It then does the same for a long-running program: `tests/daemon/srvd.c`, a TCP
 server on a port of 127.0.0.1, is served, stopped and profiled, also while already
-running. The programs in `tests/checks/` have one defect for each check the asan variant
+running. `tests/syscalls/files.c` opens a file that is not there and one that is, with
+one thread and with two, for the probes of system calls. The programs in `tests/checks/` have one defect for each check the asan variant
 adds to AddressSanitizer and UBSan, and are built twice: as the variant is, and with
 every `--check`. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.
