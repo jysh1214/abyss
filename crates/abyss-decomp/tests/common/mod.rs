@@ -13,6 +13,8 @@ pub struct Func {
     pub name: String,
     pub addr: u64,
     pub size: u64,
+    /// RISC-V: marked as taking or returning vectors (`STO_RISCV_VARIANT_CC`).
+    pub variant_cc: bool,
 }
 
 struct Sect {
@@ -94,10 +96,15 @@ impl Image {
             match s.kind() {
                 SymbolKind::Text => {
                     if s.size() > 0 {
+                        let variant_cc = matches!(
+                            s.flags(),
+                            object::SymbolFlags::Elf { st_other, .. } if st_other.0 & 0x80 != 0
+                        );
                         funcs.push(Func {
                             name: name.to_string(),
                             addr: s.address(),
                             size: s.size(),
+                            variant_cc,
                         });
                     }
                 }
@@ -212,6 +219,12 @@ impl Context for Image {
     }
     fn line_at(&self, addr: u64) -> Option<u32> {
         self.lines.get(&addr).copied()
+    }
+    fn vector_call_at(&self, addr: u64) -> Option<bool> {
+        if self.arch != Arch::Riscv64 {
+            return None;
+        }
+        self.funcs.iter().find(|f| f.addr == addr).map(|f| f.variant_cc)
     }
 }
 

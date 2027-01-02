@@ -4,6 +4,8 @@
 use crate::cfg::{Cfg, End};
 use crate::dis::{Dec, Raw, Texter};
 use crate::ir::*;
+use crate::lift_rvv::{set_typed, typed_value, ARG_REGS, VRET};
+use crate::rvvty::{arg_registers, ret_register, rvv_type, RvvTy};
 use crate::types::*;
 use crate::{Arch, Context};
 use std::collections::HashMap;
@@ -88,11 +90,15 @@ pub(crate) fn loc_name(arch: Arch, f: &Func, loc: u32) -> String {
         }
     } else if loc == LOC_VL {
         "vl".to_string()
+    } else if loc == LOC_VXRM {
+        "vxrm".to_string()
+    } else if loc == LOC_FRM {
+        "frm".to_string()
     } else if loc == LOC_FLAGS {
         "eflags".to_string()
     } else {
         match f.slot_of(loc) {
-            Some(s) => slot_name(s.off),
+            Some(s) => slot_name_of(s),
             None => "slot?".to_string(),
         }
     }
@@ -103,6 +109,24 @@ pub(crate) fn slot_name(off: i64) -> String {
         format!("var_{:x}", -off)
     } else {
         format!("arg_{:x}", off)
+    }
+}
+
+/// Name of a slot in the part of a RISC-V frame that is laid out in lengths of a
+/// vector register: `var_10_2v` is two of them below `var_10`.
+pub(crate) fn slot_name_of(s: &Slot) -> String {
+    place_name(s.off, s.vk)
+}
+
+/// Name of what is at a place in a frame: an offset from the entry stack pointer and
+/// (RISC-V) so many lengths of a vector register on top of it.
+pub(crate) fn place_name(off: i64, vk: i64) -> String {
+    if vk == 0 {
+        slot_name(off)
+    } else if vk < 0 {
+        format!("{}_{}v", slot_name(off), -vk)
+    } else {
+        format!("{}_up{}v", slot_name(off), vk)
     }
 }
 
@@ -125,6 +149,7 @@ pub(crate) fn dwarf_reg_loc(arch: Arch, r: u16) -> Option<u32> {
         Arch::Riscv64 => match r {
             0..=31 => Some(r as u32),
             32..=63 => Some(LOC_FREG + (r as u32 - 32)),
+            96..=127 => Some(LOC_XREG + (r as u32 - 96)),
             _ => None,
         },
     }
@@ -148,7 +173,9 @@ pub(crate) fn scalar_of(types: &TypeTable, id: TypeId) -> Option<(Ty, bool)> {
             8 => Some((Ty::I64, false)),
             _ => None,
         },
-        Type::Float { size, .. } => match size {
+        Type::Float { name, size } => match size {
+            2 if name == "__bf16" => Some((Ty::BF16, true)),
+            2 => Some((Ty::F16, true)),
             4 => Some((Ty::F32, true)),
             8 => Some((Ty::F64, true)),
             _ => None,
@@ -203,6 +230,14 @@ pub(crate) struct Lifter<'a> {
     /// A vector instruction was lifted without knowing the type setting, so without
     /// knowing how many registers its operands are.
     pub rvv_blind: bool,
+    /// The vector type the function is declared to return (RISC-V).
+    pub rvv_ret: Option<RvvTy>,
+    /// The type settings `vsetvl` instructions take from a register, by their address,
+    /// where the register is known to hold one.
+    pub rvv_held: HashMap<u64, u16>,
+    /// The function writes the floating-point rounding mode (RISC-V `frm`): then what
+    /// rounds by it is told which mode is in force, where that is known.
+    pub uses_frm: bool,
     /// Width in bits of the widest x86 vector register the function names (128 when
     /// it names none wider than xmm).
     pub vec_bits: u32,
@@ -306,6 +341,8 @@ impl<'a> Lifter<'a> {
         let mut ty = Ty::I64;
         let mut known_ret = false;
         let mut ret_signed = false;
+        let riscv = self.arch == Arch::Riscv64;
+        let mut vret: Option<RvvTy> = None;
         if let Some(s) = &sig {
             if let Some(r) = s.ret {
                 match self.types.get(self.types.resolve(r)) {
@@ -321,6 +358,10 @@ impl<'a> Lifter<'a> {
                         } else if self.arch == Arch::X86_64 && is_x87_type(self.types, r) {
                             ty = Ty::F80;
                             known_ret = true;
+                        } else if let (true, Some(vt)) = (riscv, rvv_type(self.types, r)) {
+                            ty = Ty::VScal;
+                            known_ret = true;
+                            vret = Some(vt);
                         }
                     }
                 }
@@ -343,17 +384,50 @@ impl<'a> Lifter<'a> {
             };
             ret_signed = true;
         }
+        // RISC-V vector arguments. A prototype says which registers hold them: those
+        // the calling convention gives values of their types. Without one, every
+        // register an argument can be in is a candidate, unless the callee is known to
+        // take none.
+        let (mut nvec, mut nvsig) = (0u8, 0u8);
+        let vmark = taddr.and_then(|a| self.ctx.vector_call_at(a));
+        if riscv {
+            match &sig {
+                Some(s) => {
+                    let tys: Vec<RvvTy> = s
+                        .params
+                        .iter()
+                        .filter_map(|(_, t)| t.and_then(|t| rvv_type(self.types, t)))
+                        .collect();
+                    for (t, r) in tys.iter().zip(arg_registers(&tys)) {
+                        if let Some(first) = r {
+                            args.push(typed_value(self, first, t));
+                            nvsig += 1;
+                        }
+                    }
+                }
+                None if self.uses_rvv && known.is_none() && vmark != Some(false) => {
+                    for r in ARG_REGS {
+                        args.push(self.get(LOC_XREG + r as u32));
+                    }
+                    nvec = ARG_REGS.len() as u8;
+                }
+                None => {}
+            }
+        }
         let call = self.emit_vec(Op::Call, ty, args);
         self.f.calls.insert(
             call,
             CallInfo {
                 nint: abi.int_args.len() as u8,
                 nfp: abi.fp_args.len() as u8,
+                nvec,
+                nvsig,
                 pruned: false,
                 sig,
                 tail,
                 target_addr: taddr,
                 sp_off: None,
+                sp_vk: 0,
                 known,
             },
         );
@@ -413,11 +487,28 @@ impl<'a> Lifter<'a> {
                 self.set(loc, c);
             }
         }
+        if self.uses_frm {
+            // The callee may have set another rounding mode.
+            let c = self.emit(Op::Clobber(LOC_FRM), Ty::I64, &[]);
+            self.set(LOC_FRM, c);
+        }
         if self.uses_rvv {
-            for loc in LOC_XREG..=LOC_VL {
+            for loc in (LOC_XREG..=LOC_VL).chain([LOC_VXRM]) {
                 let lty = self.f.loc_ty(loc);
                 let c = self.emit(Op::Clobber(loc), lty, &[]);
                 self.set(loc, c);
+            }
+            // A vector result: where the prototype's type is returned, or, without
+            // a prototype, in whichever of the two registers the code then reads.
+            match vret {
+                Some(t) => set_typed(self, ret_register(&t), &t, call),
+                None if !known_ret && vmark != Some(false) => {
+                    for r in [8u32, 0] {
+                        let v = self.emit(Op::RetF, Ty::VScal, &[call]);
+                        self.set(LOC_XREG + r, v);
+                    }
+                }
+                None => {}
             }
         }
         call
@@ -429,6 +520,17 @@ impl<'a> Lifter<'a> {
         let b = self.get(LOC_FREG + abi.fret);
         let c = if self.uses_x87 {
             self.get(X86_ST0)
+        } else if self.arch == Arch::Riscv64 && self.uses_rvv {
+            // A vector is returned like a first argument of its type. Without a
+            // declared type both registers it can be in are offered.
+            match self.rvv_ret {
+                Some(t) => typed_value(self, ret_register(&t), &t),
+                None => {
+                    let data = self.get(LOC_XREG + 8);
+                    let mask = self.get(LOC_XREG);
+                    self.intrin(VRET, Ty::VScal, &[data, mask])
+                }
+            }
         } else {
             NOV
         };
@@ -482,10 +584,12 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         ..Func::default()
     };
     let (mut uses_k, mut uses_x87, mut uses_rvv) = (false, false, false);
+    let mut uses_frm = false;
     let mut vec_bits = 128;
     let mut rvv = crate::lift_rvv::Scan::default();
     for d in inp.decs {
         match &d.raw {
+            Raw::Rv(ins) if crate::lift_rv::writes_frm(ins) => uses_frm = true,
             Raw::X86(ins) => {
                 let (k, x87, bits) = crate::lift_x86::scan(ins);
                 uses_k |= k;
@@ -505,6 +609,30 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         if let Some(r) = inp.info.and_then(|i| i.ret) {
             uses_x87 |= is_x87_type(inp.types, r);
         }
+    }
+    // RISC-V: a function that takes or returns vectors has to do with the vector
+    // registers even when no instruction of its own names one (it may only pass them
+    // on).
+    let riscv = inp.arch == Arch::Riscv64;
+    let vkinds: Vec<Option<RvvTy>> = match inp.info {
+        Some(info) if riscv => info
+            .params
+            .iter()
+            .map(|p| p.ty.and_then(|t| rvv_type(inp.types, t)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let rvv_ret = inp
+        .info
+        .filter(|_| riscv)
+        .and_then(|i| i.ret)
+        .and_then(|r| rvv_type(inp.types, r));
+    if riscv
+        && (rvv_ret.is_some()
+            || vkinds.iter().any(|k| k.is_some())
+            || (inp.info.is_none() && inp.ctx.vector_call_at(inp.base) == Some(true)))
+    {
+        uses_rvv = true;
     }
     f.vec_bits = vec_bits;
     // Block 0 is a synthetic entry so the real first block may have predecessors.
@@ -550,10 +678,15 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
         rvv_keep: rvv.keep,
         rvv_type: None,
         rvv_blind: false,
+        rvv_ret,
+        rvv_held: HashMap::new(),
+        uses_frm,
         vec_bits,
     };
     let rvv_types = if uses_rvv {
-        crate::lift_rvv::types_at_blocks(inp.decs, inp.cfg)
+        let (at, held) = crate::lift_rvv::types_at_blocks(inp.decs, inp.cfg);
+        l.rvv_held = held;
+        at
     } else {
         Vec::new()
     };
@@ -569,9 +702,34 @@ pub(crate) fn lift(inp: &LiftInput) -> Lifted {
     // Bind declared parameters to the ABI's argument registers.
     if let Some(info) = inp.info {
         let abi = abi(inp.arch);
+        // RISC-V vector parameters have registers of their own.
+        let vtys: Vec<RvvTy> = vkinds.iter().flatten().copied().collect();
+        let mut vregs = arg_registers(&vtys).into_iter();
         let (mut ni, mut nf) = (0usize, 0usize);
         for (pi, p) in info.params.iter().enumerate() {
             let Some(tid) = p.ty else { break };
+            if let Some(vt) = vkinds.get(pi).copied().flatten() {
+                match vregs.next().flatten() {
+                    Some(first) => {
+                        let pv = l.emit(Op::Param(pi as u16), Ty::VScal, &[]);
+                        set_typed(&mut l, first, &vt, pv);
+                        l.f.param_home.push((pi as u16, LOC_XREG + first as u32));
+                    }
+                    None => {
+                        // No registers were left for it: an integer register has
+                        // its address.
+                        if ni >= abi.int_args.len() {
+                            break;
+                        }
+                        let loc = abi.int_args[ni];
+                        ni += 1;
+                        let pv = l.emit(Op::Param(pi as u16), Ty::I64, &[]);
+                        l.set(loc, pv);
+                        l.f.param_home.push((pi as u16, loc));
+                    }
+                }
+                continue;
+            }
             let Some((ty, signed)) = scalar_of(inp.types, tid) else {
                 break;
             };

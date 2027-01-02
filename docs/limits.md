@@ -79,14 +79,23 @@ tool at the moment they matter; they are collected here so they can be read in a
   pseudo-C and the terminal UI were checked with that build (run under QEMU). Building,
   running under GDB and profiling with `perf` on real RISC-V hardware have not been tried.
 - Cross-building for x86-64 from a RISC-V host is not supported.
-- The disassembler and decompiler know what the RVA23 profile requires of a program
-  (`-march=rva23u64`): RV64GC, the vector extension V with Zvbb, bit manipulation
-  (Zba, Zbb, Zbs), Zicond, Zcb, Zfa, Zfhmin, the cache-block and hint extensions,
-  Zawrs, Zimop and Zcmop. Not the extensions the profile leaves optional (vector
-  cryptography, Zbc, Zfh, Zvfh, Zacas, Zabha) nor vendor extensions: a program that
-  uses one still gets indexed, run and profiled, but those instructions appear as raw
-  words in the disassembly and as `__asm` in pseudo-C, and pseudo-C does not follow the
-  code behind such an instruction: it shows what other jumps reach.
+- The disassembler and decompiler know the instructions of the RVA23 profiles:
+  - what a program must have (`-march=rva23u64`): RV64GC, the vector extension V with
+    Zvbb, bit manipulation (Zba, Zbb, Zbs), Zicond, Zcb, Zfa, Zfhmin, the cache-block
+    and hint extensions, Zawrs, Zimop and Zcmop;
+  - what it may have: vector cryptography (Zvkng, Zvksg), carry-less multiplication
+    (Zvbc, Zbc), half precision arithmetic (Zfh, Zvfh), the other sixteen-bit float
+    format (Zfbfmin, Zvfbfmin, Zvfbfwma), atomics on bytes and halfwords and
+    compare-and-swap (Zabha, Zacas), landing pads and the shadow stack (Zicfilp,
+    Zicfiss);
+  - what a kernel or hypervisor must have on top (`rva23s64`): the privileged
+    instructions, the hypervisor's (H) and Svinval.
+
+  Not vendor extensions, nor standard extensions that no RVA23 profile names (Q, the
+  scalar cryptography of Zk, Zcmp): a program that uses one still gets indexed, run and
+  profiled, but those instructions appear as raw words in the disassembly and as
+  `__asm` in pseudo-C, and pseudo-C does not follow the code behind such an
+  instruction: it shows what other jumps reach.
 - Running a riscv64 program needs an emulator that knows the extensions the program
   uses. QEMU 11 does for RVA23 with its default CPU; an older one may need a model
   named in the environment (`QEMU_CPU=max`).
@@ -146,19 +155,57 @@ tool at the moment they matter; they are collected here so they can be read in a
     shown without the precision the control word selects. That a function returns a
     `long double` is seen when it computes one; when it only passes on what another
     function returned, debug information has to say so.
-  - RISC-V: the element type is not tracked. It is in the name of the `vsetvli` that
-    set it (`vsetvli_e8_m1_ta_ma(n)`), and the operations take the `vl` that returned.
-    `_keep` after a name means the type setting keeps part of the destination (`tu`,
-    `mu`): the first argument is the destination as it was.
+  - RISC-V: a vector value has the type the instructions that make it and take it
+    give it, spelled as in `<riscv_vector.h>` (`vint32m1_t`, `vbool8_t`); the type
+    setting is also in the name of the `vsetvli` that made the `vl` an operation
+    takes (`vsetvli_e8_m1_ta_ma(n)`). That elements are unsigned or floating-point
+    is known from the instructions that care (`vmaxu`, `vfadd`) and from the declared
+    types of the functions a value is passed to or returned from; elements that
+    nothing says it of (a vector that is only loaded and stored) are shown as signed
+    integers. A value that is only moved as whole registers, or made where the type
+    setting is not known, is a `__vec`. `_keep` after a name means the type setting
+    keeps part of the destination (`tu`, `mu`): the first argument is the destination
+    as it was. Where that is what a call left, or nothing the function put there, the
+    operation is shown without it.
+  - RISC-V: what an operation rounds by is an operand in front of `vl`, by name:
+    the fixed-point mode always (`vaaddu_vv(a, b, rnu, vl)`), the floating-point mode
+    where the function itself sets it to a constant (`vfadd_vv_rm(a, b, rtz, vl)`).
+    A scalar instruction that names a rounding mode of its own is a named operation
+    (`__fadd_rtz(a, b)`). A mode set through a library call (`fesetround`) is not
+    followed: what runs after it is shown as arithmetic, as everywhere.
+  - RISC-V: vectors are arguments and results where the calling convention puts them
+    (`v8` to `v23`, the first mask in `v0`). With debug information that follows the
+    declared types. Without it a function takes what it reads of those registers
+    before it writes them (`varg0` for `v8`, `vmask` for `v0`), unless the symbol
+    table says it takes none; a call passes what the callee reads that way, and
+    whether a function returns a vector is a guess like whether it returns anything.
+    A vector passed by reference for want of registers is shown as its address.
+  - RISC-V: a vector saved in the frame and loaded again is one value, where it is
+    saved as whole registers or as all the elements of a type (the part of a frame
+    whose size is a multiple of `vlenb`, the length of a vector register), and so is
+    a scalar in or below that part. What stays memory there is named by its place:
+    `var_48_1v` is one length of a vector register below `var_48`. A place whose
+    address goes anywhere else stays memory, and with it what a pointer made from
+    that address could reach: the variable debug information has there, or, without
+    one, every scalar from there up to the next register saved for the caller. The
+    vectors above it are values all the same, since no array contains something as
+    long as a vector register; a vector whose own address goes elsewhere (one passed
+    by reference) stays memory.
   - RISC-V: a register group (LMUL above 1) is one value, named by its first register.
     A register of a group used on its own is `__vpart(v, 1)`, a group made of
     registers that were written one by one is `__vgroup(a, b)`, a field of a segment
-    load is `__vfield(v, 1)`. The first register of a group used on its own is shown
-    as the group. Where the type setting is not known (behind a call, or where two
-    ways into a block disagree) every operand is taken to be one register, with a
-    warning if the function's registers make that matter.
-  - RISC-V: half-precision values are only loaded, stored and converted; they are
-    shown as their 16 bits (`__half_to_float(x)`).
+    load or of a tuple is `__vfield(v, 1)`. The first register of a group used on its
+    own is shown as the group. Where the type setting is not known (behind a call,
+    where two ways into a block disagree, after a `vsetvl` whose register is neither
+    a constant nor a setting read back earlier in the block) every operand is taken
+    to be one register, with a warning if the function's registers make that matter.
+  - RISC-V: half precision is a float type (`_Float16`), and so is the other
+    sixteen-bit format (`__bf16`), which is told from it by the conversions applied
+    to it. The atomic instructions are named operations with the address first
+    (`__amocas_w(p, expected, new)`); their ordering bits are not shown.
+  - RISC-V: the return address pushed on the shadow stack on the way in and checked
+    on the way out (Zicfiss) is not shown, like the copy saved in the frame; landing
+    pads are in the disassembly only.
 - Any other instruction without semantics here appears as `__asm("...")` with the
   registers it reads and writes, and a warning. Over the binaries the decompiler is
   measured on (2.0 million instructions; docs/internals.md, "Measuring the

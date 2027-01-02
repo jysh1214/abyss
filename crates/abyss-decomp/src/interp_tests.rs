@@ -217,18 +217,52 @@ impl<'a> Machine<'a> {
     }
 
     fn f64v(e: &Expr, v: u64) -> f64 {
-        if e.ty == Ty::F32 {
-            f32::from_bits(v as u32) as f64
-        } else {
-            f64::from_bits(v)
+        match e.ty {
+            Ty::F16 => crate::half::to_f64(v as u16),
+            Ty::BF16 => crate::half::bf16_to_f64(v as u16),
+            Ty::F32 => f32::from_bits(v as u32) as f64,
+            _ => f64::from_bits(v),
         }
     }
     fn fbits(ty: Ty, v: f64) -> u64 {
-        if ty == Ty::F32 {
-            (v as f32).to_bits() as u64
-        } else {
-            v.to_bits()
+        match ty {
+            Ty::F16 => crate::half::from_f64(v) as u64,
+            Ty::BF16 => crate::half::bf16_from_f64(v) as u64,
+            Ty::F32 => (v as f32).to_bits() as u64,
+            _ => v.to_bits(),
         }
+    }
+
+    /// An atomic operation of the A extension or of Zabha, `__amoadd_w` and the like,
+    /// as one thread sees it: returns what was there.
+    fn amo(&mut self, name: &str, addr: u64, v: u64) -> Option<u64> {
+        let (what, width) = name.strip_prefix("__amo")?.rsplit_once('_')?;
+        let n: u64 = match width {
+            "b" => 1,
+            "h" => 2,
+            "w" => 4,
+            "d" => 8,
+            _ => return None,
+        };
+        let bits = (n * 8) as u32;
+        let mask = if n == 8 { u64::MAX } else { (1u64 << bits) - 1 };
+        let old = self.read(addr, n);
+        let v = v & mask;
+        let (so, sv) = (sext(old, bits), sext(v, bits));
+        let new = match what {
+            "swap" => v,
+            "add" => old.wrapping_add(v),
+            "xor" => old ^ v,
+            "and" => old & v,
+            "or" => old | v,
+            "min" => so.min(sv) as u64,
+            "max" => so.max(sv) as u64,
+            "minu" => old.min(v),
+            "maxu" => old.max(v),
+            _ => return None,
+        };
+        self.write(addr, n, new & mask);
+        Some(old)
     }
 
     fn ev(&mut self, b: &crate::api_impl::Built, e: &Expr, fr: &mut Frame) -> R<u64> {
@@ -463,6 +497,61 @@ impl<'a> Machine<'a> {
                                 r
                             }
                         })
+                    }
+                    // One thread runs: ordering memory accesses does nothing.
+                    "__fence" | "__fence_tso" => 0,
+                    // Carry-less multiplication: low half, high half, and the product
+                    // shifted right by one less than a register.
+                    "__clmul" | "__clmulh" | "__clmulr" => {
+                        let (x, y) = (arg!(0), arg!(1));
+                        let mut r = 0u128;
+                        for k in 0..64 {
+                            if (y >> k) & 1 == 1 {
+                                r ^= (x as u128) << k;
+                            }
+                        }
+                        match name {
+                            "__clmul" => r as u64,
+                            "__clmulh" => (r >> 64) as u64,
+                            _ => (r >> 63) as u64,
+                        }
+                    }
+                    _ if name.starts_with("__amocas_") && e.args.len() == 3 => {
+                        let n: u64 = match &name[9..] {
+                            "b" => 1,
+                            "h" => 2,
+                            "w" => 4,
+                            _ => 8,
+                        };
+                        let mask = if n == 8 { u64::MAX } else { (1u64 << (n * 8)) - 1 };
+                        let (a, want, new) = (arg!(0), arg!(1) & mask, arg!(2) & mask);
+                        let old = self.read(a, n);
+                        if old == want {
+                            self.write(a, n, new);
+                        }
+                        old
+                    }
+                    _ if name.starts_with("__amo") && e.args.len() == 2 => {
+                        let (a, x) = (arg!(0), arg!(1));
+                        match self.amo(name, a, x) {
+                            Some(old) => old,
+                            None => return unsupported(name),
+                        }
+                    }
+                    "fminf16" | "fmaxf16" => {
+                        let (x, y) = (
+                            Self::f64v(&e.args[0], arg!(0)),
+                            Self::f64v(&e.args[1], arg!(1)),
+                        );
+                        Self::fbits(ty, if name == "fminf16" { x.min(y) } else { x.max(y) })
+                    }
+                    "fmaf16" => {
+                        let (x, y, z) = (
+                            Self::f64v(&e.args[0], arg!(0)),
+                            Self::f64v(&e.args[1], arg!(1)),
+                            Self::f64v(&e.args[2], arg!(2)),
+                        );
+                        Self::fbits(ty, x.mul_add(y, z))
                     }
                     "fminimum" | "fminimumf" | "fmaximum" | "fmaximumf" => {
                         let (x, y) = (
@@ -1126,15 +1215,13 @@ fn c_literal(s: &str, float: bool) -> u64 {
     }
 }
 
-/// The scalar extensions of the RVA23 profile: every function of
-/// `tests/fixtures/rva23.c`, built with `-march=rva23u64`, returns what the same source
-/// built for the host returned (`rva23.expect`, written by `build.sh`).
-#[test]
-fn rva23_computes_what_the_host_computes() {
+/// Every line of `tests/fixtures/<expect>`: the function it names, decompiled from
+/// `img` and run on the arguments it names, returns the value it names (what the same
+/// source built for the host returned; written by `build.sh`). A function whose name
+/// starts with `f_` takes its arguments as doubles.
+fn host_cases(img: &common::Image, m: &mut Machine, expect: &str, at_least: usize) {
     let dir = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
-    let img = common::Image::load(&format!("{dir}/b_rv_rva23")).expect("fixture");
-    let expect = std::fs::read_to_string(format!("{dir}/rva23.expect")).expect("rva23.expect");
-    let mut m = Machine::new(&img);
+    let expect = std::fs::read_to_string(format!("{dir}/{expect}")).expect("expected results");
     let addr = |name: &str| img.func(name).map(|f| f.addr).unwrap_or_else(|| panic!("no {name}"));
     let mut checked = 0;
     let mut wrong: Vec<String> = Vec::new();
@@ -1168,7 +1255,19 @@ fn rva23_computes_what_the_host_computes() {
         }
     }
     assert!(wrong.is_empty(), "wrong results:\n{}", wrong.join("\n"));
-    assert!(checked >= 68, "only {checked} cases");
+    assert!(checked >= at_least, "only {checked} cases");
+}
+
+/// The scalar extensions of the RVA23 profile: every function of
+/// `tests/fixtures/rva23.c`, built with `-march=rva23u64`, returns what the same source
+/// built for the host returned (`rva23.expect`).
+#[test]
+fn rva23_computes_what_the_host_computes() {
+    let dir = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let img = common::Image::load(&format!("{dir}/b_rv_rva23")).expect("fixture");
+    let mut m = Machine::new(&img);
+    host_cases(&img, &mut m, "rva23.expect", 82);
+    let addr = |name: &str| img.func(name).map(|f| f.addr).unwrap_or_else(|| panic!("no {name}"));
 
     // Bytes and halfwords through the compressed loads and stores of Zcb.
     let p = BUF;
@@ -1182,6 +1281,24 @@ fn rva23_computes_what_the_host_computes() {
     assert_eq!(m.call(addr("b_halves"), &[h, q], &[]).map(|v| v as i32), Ok(-16 - 65535));
     m.call(addr("b_store"), &[p, q, 0x1234], &[]).expect("b_store");
     assert_eq!((m.read(p + 3, 1), m.read(q + 2, 2)), (0x34, 0x2468));
+
+    // Half precision in memory: 0x3e00 is 1.5, and 2.75 is 0x4180.
+    let h = BUF + 0x100;
+    m.write(h + 2, 2, 0x3e00);
+    assert_eq!(m.call(addr("h_load"), &[h], &[]).map(f64::from_bits), Ok(1.5));
+    m.call(addr("h_store"), &[h], &[2.75f64.to_bits()]).expect("h_store");
+    assert_eq!(m.read(h + 4, 2), 0x4180);
+}
+
+/// What the profile leaves optional outside the vector extension: every function of
+/// `tests/fixtures/rva23opt.c`, built with Zbc, Zfh, Zfbfmin, Zabha and Zacas, returns
+/// what the same source built for the host returned (`rva23opt.expect`).
+#[test]
+fn rva23_options_compute_what_the_host_computes() {
+    let dir = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let img = common::Image::load(&format!("{dir}/b_rv_rva23opt")).expect("fixture");
+    let mut m = Machine::new(&img);
+    host_cases(&img, &mut m, "rva23opt.expect", 61);
 }
 
 #[test]

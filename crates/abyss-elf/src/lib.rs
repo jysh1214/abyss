@@ -36,6 +36,16 @@ pub struct Symbol {
     pub size: u64,
     pub is_func: bool,
     pub is_local: bool,
+    /// RISC-V: the function is marked as using the variant of the calling convention
+    /// that passes arguments or results in vector registers (`STO_RISCV_VARIANT_CC`).
+    pub variant_cc: bool,
+}
+
+/// `STO_RISCV_VARIANT_CC` in the `st_other` field of a symbol.
+const STO_RISCV_VARIANT_CC: u8 = 0x80;
+
+fn is_variant_cc(sym: &object::Symbol) -> bool {
+    matches!(sym.flags(), object::SymbolFlags::Elf { st_other, .. } if st_other.0 & STO_RISCV_VARIANT_CC != 0)
 }
 
 /// One loaded ELF file.
@@ -58,6 +68,8 @@ pub struct Image {
     pub objects: Vec<Symbol>,
     /// PLT stub address -> imported function name.
     pub plt: HashMap<u64, String>,
+    /// RISC-V: the PLT stubs of imported functions that take or return vectors.
+    pub plt_variant_cc: std::collections::HashSet<u64>,
     data: Vec<u8>,
     /// Function start -> whether it can return, as far as it has been asked.
     returns: std::sync::Mutex<HashMap<u64, bool>>,
@@ -188,6 +200,15 @@ impl Image {
 
         let (functions, objects) = collect_symbols(&file, &sections);
         let plt = collect_plt(&file, arch);
+        let mut plt_variant_cc = std::collections::HashSet::new();
+        if arch == Arch::Riscv64 {
+            let marked: std::collections::HashSet<&str> = file
+                .dynamic_symbols()
+                .filter(is_variant_cc)
+                .filter_map(|s| s.name().ok())
+                .collect();
+            plt_variant_cc = plt.iter().filter(|(_, name)| marked.contains(name.as_str())).map(|(a, _)| *a).collect();
+        }
 
         let entry = file.entry();
         drop(file);
@@ -205,6 +226,7 @@ impl Image {
             functions,
             objects,
             plt,
+            plt_variant_cc,
             data,
             returns: std::sync::Mutex::new(HashMap::new()),
         })
@@ -356,6 +378,7 @@ fn collect_symbols(file: &object::File, sections: &[Section]) -> (Vec<Symbol>, V
             size: sym.size(),
             is_func: sym.kind() == object::SymbolKind::Text,
             is_local: sym.is_local(),
+            variant_cc: is_variant_cc(&sym),
         };
         match sym.kind() {
             object::SymbolKind::Text if in_exec(entry.addr) => functions.push(entry),
@@ -509,6 +532,17 @@ impl abyss_decomp::Context for ImageContext<'_> {
     fn returns_at(&self, addr: u64) -> Option<bool> {
         self.image.returns_at(addr, self)
     }
+
+    fn vector_call_at(&self, addr: u64) -> Option<bool> {
+        // The mark is RISC-V's, and only a symbol can carry it.
+        if self.image.arch != Arch::Riscv64 {
+            return None;
+        }
+        if self.image.plt.contains_key(&addr) {
+            return Some(self.image.plt_variant_cc.contains(&addr));
+        }
+        self.image.function_at(addr).map(|f| f.variant_cc)
+    }
 }
 
 /// DWARF register number -> name, for showing variable locations.
@@ -535,6 +569,7 @@ pub fn register_name(arch: Arch, reg: u16) -> String {
         Arch::Riscv64 => match reg {
             0..=31 => RV[reg as usize].to_string(),
             32..=63 => RVF[(reg - 32) as usize].to_string(),
+            96..=127 => format!("v{}", reg - 96),
             _ => format!("r{reg}"),
         },
     }
@@ -549,6 +584,7 @@ pub fn place_text(arch: Arch, place: abyss_decomp::Place) -> String {
         Place::RegOffset(r, o) => format!("[{}{o:+}]", register_name(arch, r)),
         Place::CfaOffset(o) => format!("cfa{o:+}"),
         Place::Addr(a) => format!("{a:#x}"),
+        Place::FrameOffsetScaled(o, n) => format!("fb{o:+}{n:+}*vlenb"),
         Place::Unknown => "complex".to_string(),
     }
 }

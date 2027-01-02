@@ -143,7 +143,7 @@ impl Uf {
 fn is_leaf_const(op: Op) -> bool {
     matches!(
         op,
-        Op::Const(_) | Op::Addr(_) | Op::StackAddr(_) | Op::Undef
+        Op::Const(_) | Op::Addr(_) | Op::StackAddr(_) | Op::VStackAddr(..) | Op::Undef
     )
 }
 

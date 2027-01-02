@@ -1,9 +1,11 @@
-//! Semantics of the scalar RVA23 extensions decoded in `rvx.rs`. Bit manipulation and
-//! conditional zeroing are ordinary expressions; the hints and cache-block operations
-//! are named statements.
+//! Semantics of the scalar RVA23 extensions decoded in `rvx.rs`. Bit manipulation,
+//! conditional zeroing and half precision are ordinary expressions; the hints, the
+//! cache-block operations, the atomics and what only a kernel or hypervisor executes
+//! are named operations.
 
 use crate::ir::*;
 use crate::lift::Lifter;
+use crate::lift_rv::{fp_ty, libm_suffix, static_rm, ty_word};
 use crate::rv::RvInsn;
 use crate::rvx::{self, XOp};
 
@@ -28,8 +30,8 @@ fn rounding(rm: u8, exact: bool) -> &'static str {
 
 pub(crate) fn lift_ext(l: &mut Lifter, i: &RvInsn, op: XOp) -> Option<Option<V>> {
     use XOp::*;
-    let fty = if i.wide { Ty::F64 } else { Ty::F32 };
-    let fsfx = if i.wide { "" } else { "f" };
+    let fty = fp_ty(i);
+    let fsfx = libm_suffix(fty);
     match op {
         AddUw | ShAdd | ShAddUw | SlliUw => {
             let a = if op == ShAdd {
@@ -213,10 +215,125 @@ pub(crate) fn lift_ext(l: &mut Lifter, i: &RvInsn, op: XOp) -> Option<Option<V>>
             };
             l.intrin_se(name, Ty::Void, &[]);
         }
-        SfenceVma => {
+        SfenceVma | SinvalVma | HinvalVvma | HinvalGvma | HfenceVvma | HfenceGvma => {
             let a = l.r_get(i.rs1);
             let b = l.r_get(i.rs2);
-            l.intrin_se("__sfence_vma", Ty::Void, &[a, b]);
+            let name = format!("__{}", rvx::mnemonic(i, op).replace('.', "_"));
+            l.intrin_se(&name, Ty::Void, &[a, b]);
+        }
+        SfenceWInval | SfenceInvalIr => {
+            let name = format!("__{}", rvx::mnemonic(i, op).replace('.', "_"));
+            l.intrin_se(&name, Ty::Void, &[]);
+        }
+        // Guest memory as the hypervisor reads and writes it: which translation
+        // applies is in the name.
+        Hlv => {
+            let name = rvx::HLV_NAMES[(i.imm as usize).min(rvx::HLV_NAMES.len() - 1)];
+            let (ty, unsigned) = match name {
+                "hlv.b" => (Ty::I8, false),
+                "hlv.bu" => (Ty::I8, true),
+                "hlv.h" => (Ty::I16, false),
+                "hlv.hu" | "hlvx.hu" => (Ty::I16, true),
+                "hlv.w" => (Ty::I32, false),
+                "hlv.wu" | "hlvx.wu" => (Ty::I32, true),
+                _ => (Ty::I64, false),
+            };
+            let a = l.r_get(i.rs1);
+            let v = l.intrin_se(&format!("__{}", name.replace('.', "_")), ty, &[a]);
+            let v = if unsigned {
+                l.zx(v, Ty::I64)
+            } else {
+                l.sx(v, Ty::I64)
+            };
+            l.r_set(i.rd, v);
+        }
+        Hsv => {
+            let ty = [Ty::I8, Ty::I16, Ty::I32, Ty::I64][(i.imm & 3) as usize];
+            let a = l.r_get(i.rs1);
+            let v = l.r_get(i.rs2);
+            let v = l.zx(v, ty);
+            let name = format!("__{}", rvx::mnemonic(i, op).replace('.', "_"));
+            l.intrin_se(&name, Ty::Void, &[a, v]);
+        }
+        Clmul | Clmulh | Clmulr => {
+            let a = l.r_get(i.rs1);
+            let b = l.r_get(i.rs2);
+            let name = match op {
+                Clmul => "__clmul",
+                Clmulh => "__clmulh",
+                _ => "__clmulr",
+            };
+            let v = l.intrin(name, Ty::I64, &[a, b]);
+            l.r_set(i.rd, v);
+        }
+        // The atomics: named after the instruction, the address first. The ordering
+        // bits (aq, rl) are not shown.
+        AmoSmall | Ssamoswap => {
+            let (ty, sfx) = match (op, i.wide) {
+                (AmoSmall, false) => (Ty::I8, "b"),
+                (AmoSmall, true) => (Ty::I16, "h"),
+                (_, false) => (Ty::I32, "w"),
+                _ => (Ty::I64, "d"),
+            };
+            let base = if op == AmoSmall {
+                rvx::amo_name(i.imm)?
+            } else {
+                "ssamoswap"
+            };
+            let a = l.r_get(i.rs1);
+            let s = l.r_get(i.rs2);
+            let s = l.zx(s, ty);
+            let v = l.intrin_se(&format!("__{base}_{sfx}"), ty, &[a, s]);
+            l.r_set(i.rd, v);
+        }
+        // Compare and swap: the destination holds what is expected and receives
+        // what was there.
+        Amocas if i.imm < 4 => {
+            let k = (i.imm & 3) as usize;
+            let ty = [Ty::I8, Ty::I16, Ty::I32, Ty::I64][k];
+            let a = l.r_get(i.rs1);
+            let e = l.r_get(i.rd);
+            let e = l.zx(e, ty);
+            let n = l.r_get(i.rs2);
+            let n = l.zx(n, ty);
+            let v = l.intrin_se(&format!("__amocas_{}", ["b", "h", "w", "d"][k]), ty, &[a, e, n]);
+            l.r_set(i.rd, v);
+        }
+        Amocas => {
+            // Sixteen bytes: each operand is a pair of registers, the low half in
+            // the first; the pair that starts at zero is zero.
+            let pair = |l: &mut Lifter, r: u8| -> (V, V) {
+                if r == 0 {
+                    (l.c(Ty::I64, 0), l.c(Ty::I64, 0))
+                } else {
+                    (l.r_get(r), l.r_get((r + 1) & 31))
+                }
+            };
+            let a = l.r_get(i.rs1);
+            let (elo, ehi) = pair(l, i.rd);
+            let (nlo, nhi) = pair(l, i.rs2);
+            let lo = l.intrin_se("__amocas_q", Ty::I64, &[a, elo, ehi, nlo, nhi]);
+            let hi = l.intrin("__amocas_q_high", Ty::I64, &[lo]);
+            if i.rd != 0 {
+                l.r_set(i.rd, lo);
+                l.r_set((i.rd + 1) & 31, hi);
+            }
+        }
+        // The other sixteen-bit float format (`__bf16`), which is only loaded,
+        // stored and converted to and from single precision.
+        FcvtBf16S => {
+            let a = l.r_fget(i.rs1, Ty::F32);
+            let v = match static_rm(i.rm) {
+                Some(rm) => l.intrin(&format!("__to_bf16_{rm}"), Ty::BF16, &[a]),
+                None => l.emit(Op::FConv, Ty::BF16, &[a]),
+            };
+            l.r_fset(i.rd, v);
+        }
+        FcvtSBf16 => {
+            // Widening is exact.
+            let h = l.r_fget(i.rs1, Ty::BF16);
+            let v = l.emit(Op::FConv, Ty::F32, &[h]);
+            l.r_fset(i.rd, v);
         }
         // What a may-be-operation does is up to the machine: zero the destination,
         // or whatever a later extension made of it.
@@ -254,11 +371,14 @@ pub(crate) fn lift_ext(l: &mut Lifter, i: &RvInsn, op: XOp) -> Option<Option<V>>
             l.r_set(i.rd, v);
         }
         Fli => {
-            let x = rvx::fli_value((i.imm & 31) as usize, i.wide);
-            let bits = if i.wide {
-                x.to_bits()
-            } else {
-                (x as f32).to_bits() as u64
+            let index = (i.imm & 31) as usize;
+            let x = rvx::fli_value(index, i.wide);
+            let bits = match fty {
+                // The smallest normal half; what is too large for a half is infinite.
+                Ty::F16 if index == 1 => 0x0400,
+                Ty::F16 => crate::half::from_f64(x) as u64,
+                Ty::F64 => x.to_bits(),
+                _ => (x as f32).to_bits() as u64,
             };
             let v = l.emit(Op::Const(bits), fty, &[]);
             l.r_fset(i.rd, v);
@@ -296,16 +416,16 @@ pub(crate) fn lift_ext(l: &mut Lifter, i: &RvInsn, op: XOp) -> Option<Option<V>>
             let v = l.r_bool(c);
             l.r_set(i.rd, v);
         }
-        // Half precision is only loaded, stored and converted: its values are kept
-        // as their sixteen bits.
+        // Half precision: a float type like the others (`_Float16`). With Zfhmin
+        // alone it is only loaded, stored and converted.
         Flh => {
             let a = l.r_addr(i.rs1, i.imm);
-            let v = l.load(a, Ty::I16);
+            let v = l.load(a, Ty::F16);
             l.r_fset(i.rd, v);
         }
         Fsh => {
             let a = l.r_addr(i.rs1, i.imm);
-            let v = l.r_fget(i.rs2, Ty::I16);
+            let v = l.r_fget(i.rs2, Ty::F16);
             l.store(a, v);
         }
         FmvXH => {
@@ -314,27 +434,22 @@ pub(crate) fn lift_ext(l: &mut Lifter, i: &RvInsn, op: XOp) -> Option<Option<V>>
         }
         FmvHX => {
             let a = l.r_get(i.rs1);
-            let v = l.emit(Op::Trunc, Ty::I16, &[a]);
+            let t = l.emit(Op::Trunc, Ty::I16, &[a]);
+            let v = l.emit(Op::Bitcast, Ty::F16, &[t]);
             l.r_fset(i.rd, v);
         }
         FcvtFromH => {
-            let h = l.r_fget(i.rs1, Ty::I16);
-            let name = if i.wide {
-                "__half_to_double"
-            } else {
-                "__half_to_float"
-            };
-            let v = l.intrin(name, fty, &[h]);
+            // Widening is exact.
+            let h = l.r_fget(i.rs1, Ty::F16);
+            let v = l.emit(Op::FConv, fty, &[h]);
             l.r_fset(i.rd, v);
         }
         FcvtToH => {
             let a = l.r_fget(i.rs1, fty);
-            let name = if i.wide {
-                "__double_to_half"
-            } else {
-                "__float_to_half"
+            let v = match static_rm(i.rm) {
+                Some(rm) => l.intrin(&format!("__to_{}_{rm}", ty_word(Ty::F16)), Ty::F16, &[a]),
+                None => l.emit(Op::FConv, Ty::F16, &[a]),
             };
-            let v = l.intrin(name, Ty::I16, &[a]);
             l.r_fset(i.rd, v);
         }
     }

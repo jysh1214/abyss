@@ -2,19 +2,51 @@
 
 use crate::ir::*;
 use crate::lift::{abi, scalar_of};
+use crate::lift_rvv::{is_arg_loc, ARG_REGS, VRET};
+use crate::peek::Peek;
+use crate::rvvty::{arg_registers, rvv_type, RvvTy};
 use crate::types::*;
 use crate::Arch;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// How a prototype's parameter is passed.
+#[derive(Clone, Copy)]
+enum Passed {
+    /// In an integer or float register, or on the stack.
+    Scalar(Ty),
+    /// RISC-V: in vector registers, or (`false`) by reference when none were left.
+    Vector(bool),
+}
 
 /// What the function returns, as far as we can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct RetInfo {
     /// `None`: nothing (void).
     pub ty: Option<Ty>,
+    /// RISC-V: the vector type of what is returned, where every return agrees on it.
+    pub vty: Option<RvvTy>,
+}
+
+/// RISC-V: the vector type every return of the function returns, once the values have
+/// their types.
+pub(crate) fn returned_vector_type(f: &Func) -> Option<RvvTy> {
+    let mut found: Option<RvvTy> = None;
+    for b in &f.blocks {
+        let Term::Ret(v, _, _) = b.term else { continue };
+        let t = *f.vec_ty.get(&f.res_ro(v))?;
+        match found {
+            None => found = Some(t),
+            Some(x) if x == t => {}
+            _ => return None,
+        }
+    }
+    found
 }
 
 struct Ctx<'a> {
     f: &'a Func,
+    /// RISC-V: the places in the frame where the function saves whole vector registers.
+    spills: &'a HashSet<(i64, i64)>,
     believed: HashMap<u32, bool>,
     arg_locs: Vec<u32>,
     def_block: &'a [u32],
@@ -25,6 +57,21 @@ struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     /// Could `v` be a value deliberately placed in an argument register?
     fn plausible(&self, v: V, seen: &mut Vec<V>) -> bool {
+        // The address of a place where the function saves a vector is what is left of
+        // saving one there before the call.
+        if !self.spills.is_empty() && matches!(self.f.op(v), Op::Add | Op::Sub | Op::VStackAddr(..)) {
+            if let Some(p) = crate::opt::frame_address(self.f, v) {
+                if self.spills.contains(&p) {
+                    return false;
+                }
+            }
+        }
+        self.possible(v, seen)
+    }
+
+    /// Could `v` be an argument at all, if something says that the callee takes one
+    /// in that register?
+    fn possible(&self, v: V, seen: &mut Vec<V>) -> bool {
         match self.f.op(v) {
             Op::Clobber(_) | Op::Undef | Op::Nop => false,
             Op::Init(l) => self.arg_locs.contains(&l),
@@ -40,7 +87,7 @@ impl<'a> Ctx<'a> {
                     .args(v)
                     .to_vec()
                     .iter()
-                    .all(|&a| a != NOV && self.plausible(a, seen))
+                    .all(|&a| a != NOV && self.possible(a, seen))
             }
             _ => true,
         }
@@ -182,7 +229,7 @@ impl<'a> Ctx<'a> {
 
 /// Rewrite every call's candidate list into its real argument list.
 pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn crate::Context) {
-    let mut peeked: HashMap<u64, Option<(usize, usize, Option<usize>)>> = HashMap::new();
+    let mut peeked: HashMap<u64, Option<Peek>> = HashMap::new();
     let abi = abi(arch);
     let mut arg_locs: Vec<u32> = abi.int_args.to_vec();
     arg_locs.extend(abi.fp_args.iter().map(|r| LOC_FREG + r));
@@ -211,6 +258,19 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
             }
         }
     }
+    // RISC-V: where the function saves whole vector registers in its frame.
+    let mut spills: HashSet<(i64, i64)> = HashSet::new();
+    if arch == Arch::Riscv64 && f.strs.iter().any(|s| s == crate::lift_rv::VLENB) {
+        for b in &f.blocks {
+            for &v in &b.insts {
+                let Op::IntrinSE(n) = f.op(v) else { continue };
+                let Some(k) = crate::stack::whole_register_address(&f.strs[n as usize]) else { continue };
+                if let Some(p) = f.args(v).get(k).and_then(|&a| crate::opt::frame_address(f, a)) {
+                    spills.insert(p);
+                }
+            }
+        }
+    }
     // Blocks joined by an unconditional edge with no other way in count as one
     // place for "set up right before the call".
     let nb = f.blocks.len();
@@ -234,6 +294,12 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
         .map(|(v, _)| *v)
         .collect();
     calls.sort_unstable();
+    // RISC-V: the calls that are seen to return a vector.
+    let returns_vector: std::collections::HashSet<V> = if arch == Arch::Riscv64 {
+        vector_returning(f, &users_of(f)).into_keys().collect()
+    } else {
+        Default::default()
+    };
     let mut before: HashMap<V, Vec<V>> = HashMap::new();
     for call in calls {
         if f.fwd[call as usize] != call || f.op(call) != Op::Call {
@@ -241,40 +307,81 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
         }
         let info = f.calls[&call].clone();
         let args: Vec<V> = f.args(call).to_vec();
-        if args.len() < 2 + info.nint as usize + info.nfp as usize {
+        let scalars = 2 + info.nint as usize + info.nfp as usize;
+        if args.len() < scalars + info.nvec as usize + info.nvsig as usize {
             continue;
         }
         let target = args[0];
         let sp = args[1];
         let ints = &args[2..2 + info.nint as usize];
-        let fps = &args[2 + info.nint as usize..2 + info.nint as usize + info.nfp as usize];
+        let fps = &args[2 + info.nint as usize..scalars];
+        // RISC-V: the registers a vector argument could be in, then the vector
+        // arguments a prototype names.
+        let vcands = &args[scalars..scalars + info.nvec as usize];
+        let vsig = &args[scalars + info.nvec as usize..scalars + info.nvec as usize + info.nvsig as usize];
         let addr = f.insts[call as usize].addr;
-        let sp_off = match f.op(sp) {
-            Op::StackAddr(o) => Some(o),
-            _ => None,
+        let (sp_off, sp_vk) = match f.op(sp) {
+            Op::StackAddr(o) => (Some(o), 0),
+            Op::VStackAddr(o, k) => (Some(o as i64), k as i64),
+            _ => (None, 0),
         };
         let mut out: Vec<V> = vec![target];
         let mut pre: Vec<V> = Vec::new();
         let (mut ni, mut nf) = (0usize, 0usize);
         let mut by_sig = false;
+        // RISC-V: the vector arguments a prototype gives a type, by their place
+        // among the arguments of the call.
+        let mut declared: Vec<(u8, RvvTy)> = Vec::new();
         if let Some(sig) = &info.sig {
-            // All parameters must be scalars for the ABI assignment to be trusted.
-            let kinds: Option<Vec<(Ty, bool)>> = sig
+            // All parameters must be scalars (or RISC-V vectors, which have registers
+            // of their own) for the ABI assignment to be trusted.
+            let vtys: Vec<RvvTy> = if arch == Arch::Riscv64 {
+                sig.params
+                    .iter()
+                    .filter_map(|(_, t)| t.and_then(|t| rvv_type(types, t)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut vregs = arg_registers(&vtys).into_iter();
+            let kinds: Option<Vec<Passed>> = sig
                 .params
                 .iter()
                 .map(|(_, t)| {
                     t.and_then(|t| {
-                        scalar_of(types, t).or_else(|| {
-                            (arch == Arch::X86_64 && crate::lift::is_x87_type(types, t))
-                                .then_some((Ty::F80, true))
-                        })
+                        if arch == Arch::Riscv64 && rvv_type(types, t).is_some() {
+                            return Some(Passed::Vector(vregs.next().flatten().is_some()));
+                        }
+                        scalar_of(types, t)
+                            .map(|x| x.0)
+                            .or_else(|| {
+                                (arch == Arch::X86_64 && crate::lift::is_x87_type(types, t)).then_some(Ty::F80)
+                            })
+                            .map(Passed::Scalar)
                     })
                 })
                 .collect();
             if let Some(kinds) = kinds {
                 by_sig = true;
                 let mut nstack = 0i64;
-                for (ty, _) in kinds {
+                let mut nv = 0usize;
+                for kind in kinds {
+                    let ty = match kind {
+                        Passed::Scalar(ty) => ty,
+                        Passed::Vector(true) => {
+                            if let Some(&v) = vsig.get(nv) {
+                                // What is passed there is of the declared type.
+                                if let Some(&t) = vtys.get(nv) {
+                                    declared.push((out.len() as u8, t));
+                                }
+                                out.push(v);
+                            }
+                            nv += 1;
+                            continue;
+                        }
+                        // By reference: its address is an integer argument.
+                        Passed::Vector(false) => Ty::I64,
+                    };
                     if ty == Ty::F80 {
                         // A `long double` goes in memory, sixteen bytes aligned.
                         nstack += nstack & 1;
@@ -345,6 +452,7 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
         if !by_sig || variadic {
             let cx = Ctx {
                 f,
+                spills: &spills,
                 believed: believed.clone(),
                 arg_locs: arg_locs.clone(),
                 def_block: &def_block,
@@ -368,10 +476,16 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
                 let pk = *peeked
                     .entry(t)
                     .or_insert_with(|| crate::peek::callee_args(arch, ctx, t));
-                if let Some((pi, pf, max_i)) = pk {
+                if let Some(Peek {
+                    ints: pi,
+                    fps: pf,
+                    max_int: max_i,
+                    ..
+                }) = pk
+                {
                     let ok_i = ints[ni..]
                         .iter()
-                        .take_while(|&&c| cx.plausible(c, &mut Vec::new()))
+                        .take_while(|&&c| cx.possible(c, &mut Vec::new()))
                         .count();
                     let ok_f = fps[nf..]
                         .iter()
@@ -393,11 +507,57 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
                     believed.insert(l, true);
                 }
             }
+            // RISC-V vector arguments: the registers the callee reads before it
+            // writes them, when its code can be looked at. Of a callee that is only
+            // known to take vectors (an imported function), the registers set up in
+            // front of the call.
+            if !vcands.is_empty() && !by_sig {
+                let read = info.target_addr.and_then(|t| {
+                    peeked
+                        .entry(t)
+                        .or_insert_with(|| crate::peek::callee_args(arch, ctx, t))
+                        .map(|p| p.vecs)
+                });
+                // A callee that returns a vector is one that takes them.
+                let marked = info
+                    .target_addr
+                    .and_then(|t| ctx.vector_call_at(t))
+                    .or(returns_vector.contains(&call).then_some(true));
+                // Set up here: computed in the place the call is in, not carried
+                // around a loop; or a parameter of this function, passed on.
+                let local = |c: V| match f.op(c) {
+                    Op::Phi => false,
+                    Op::Init(l) => believed.get(&l).copied().unwrap_or(false),
+                    _ => def_block.get(c as usize).copied() == Some(cb),
+                };
+                let mut open = true;
+                for (k, &r) in ARG_REGS.iter().enumerate() {
+                    let Some(&c) = vcands.get(k) else { break };
+                    let is_arg = match (read, marked) {
+                        (Some(mask), _) => mask & (1 << r) != 0,
+                        // The mask register by itself; the others from the first
+                        // up to one that was not set up.
+                        (None, Some(true)) if r == 0 => local(c),
+                        (None, Some(true)) => {
+                            open &= local(c);
+                            open
+                        }
+                        _ => false,
+                    };
+                    if is_arg && vector_plausible(f, c, &mut Vec::new()) {
+                        out.push(c);
+                    }
+                }
+            }
         }
         f.insts[call as usize].args = Args::from_vec(out);
+        for (k, t) in declared {
+            f.vec_uses.push((call, k, t));
+        }
         if let Some(ci) = f.calls.get_mut(&call) {
             ci.pruned = true;
             ci.sp_off = sp_off;
+            ci.sp_vk = sp_vk;
         }
         if !pre.is_empty() {
             before.insert(call, pre);
@@ -418,10 +578,170 @@ pub(crate) fn prune_calls(f: &mut Func, arch: Arch, types: &TypeTable, ctx: &dyn
     }
 }
 
-/// How good a candidate for "the returned value" is `v`: 0 = not at all (garbage),
-/// 1 = the register still holds what it held on entry (only meaningful where the
-/// return register doubles as first argument register), 2 = computed by the function.
-fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
+/// Could `v` be a vector put in an argument register for a call? Not what an earlier
+/// call left there, and not what a register that takes no argument held on entry.
+fn vector_plausible(f: &Func, v: V, seen: &mut Vec<V>) -> bool {
+    match f.op(v) {
+        Op::Clobber(_) | Op::Undef | Op::Nop => false,
+        Op::Init(l) => is_arg_loc(l),
+        Op::Phi => {
+            if seen.contains(&v) {
+                return true;
+            }
+            if seen.len() > 24 {
+                return false;
+            }
+            seen.push(v);
+            f.args(v).to_vec().iter().all(|&a| a != NOV && vector_plausible(f, a, seen))
+        }
+        _ => true,
+    }
+}
+
+/// RISC-V: a call after which a register a vector is returned in is read, before
+/// anything else is put there, returns a vector; what it left in the integer return
+/// register is nothing then. Runs before the function's own returns are looked at,
+/// so the offer those make of the same registers does not count as a read.
+/// RISC-V: the calls after which a register a vector is returned in is read before
+/// anything else is put there, with what stands for the content of the two registers
+/// after the call (data, mask) and which one of them is read. The offer a return of
+/// the function itself makes of the same registers is no read.
+fn vector_returning(f: &Func, users: &[Vec<V>]) -> HashMap<V, (Vec<V>, V)> {
+    let mut out = HashMap::new();
+    let Some(vret) = f.strs.iter().position(|s| s == VRET).map(|k| k as u32) else {
+        return out;
+    };
+    fn read(f: &Func, users: &[Vec<V>], vret: u32, v: V, seen: &mut Vec<V>) -> bool {
+        users[v as usize].iter().any(|&u| match f.op(u) {
+            Op::Intrin(n) if n == vret => false,
+            // The destination as it was, of an operation that keeps part of it: the
+            // register is written there, whatever it held.
+            Op::Intrin(n) | Op::IntrinSE(n)
+                if f.strs[n as usize].contains(crate::lift_rvv::KEEP)
+                    && f.args(u).first() == Some(&v)
+                    && f.args(u).iter().filter(|&&a| a == v).count() == 1 =>
+            {
+                false
+            }
+            Op::Phi => {
+                !seen.contains(&u) && {
+                    seen.push(u);
+                    read(f, users, vret, u, seen)
+                }
+            }
+            _ => true,
+        })
+    }
+    // In the order the lifter wrote them.
+    let mut by_call: HashMap<V, Vec<V>> = HashMap::new();
+    for b in &f.blocks {
+        for &v in &b.insts {
+            if f.op(v) == Op::RetF && f.ty(v) == Ty::VScal {
+                by_call.entry(f.arg(v, 0)).or_default().push(v);
+            }
+        }
+    }
+    for (c, mut rs) in by_call {
+        if f.op(c) != Op::Call {
+            continue;
+        }
+        rs.sort_unstable();
+        let used: Vec<V> = rs.iter().copied().filter(|&r| read(f, users, vret, r, &mut Vec::new())).collect();
+        if let [r] = used[..] {
+            out.insert(c, (rs, r));
+        }
+    }
+    out
+}
+
+fn users_of(f: &Func) -> Vec<Vec<V>> {
+    let mut users: Vec<Vec<V>> = vec![Vec::new(); f.insts.len()];
+    for b in &f.blocks {
+        for &v in &b.insts {
+            for &a in f.insts[v as usize].args.as_slice() {
+                if a != NOV {
+                    users[a as usize].push(v);
+                }
+            }
+        }
+    }
+    users
+}
+
+pub(crate) fn vector_results(f: &mut Func, arch: Arch) {
+    if arch != Arch::Riscv64 {
+        return;
+    }
+    let users = users_of(f);
+    let returning = vector_returning(f, &users);
+    let ret_loc = abi(arch).ret;
+    let fret_loc = LOC_FREG + abi(arch).fret;
+    let mut after: HashMap<V, V> = HashMap::new();
+    let mut calls: Vec<V> = returning.keys().copied().collect();
+    calls.sort_unstable();
+    for c in calls {
+        let (rs, r) = returning[&c].clone();
+        let addr = f.insts[c as usize].addr;
+        // Whatever else looked at the call's value looked at the integer register,
+        // and what it left in the float return register is nothing either.
+        let junk = f.add(Op::Clobber(ret_loc), Ty::I64, &[], addr);
+        after.insert(c, junk);
+        for &u in &users[c as usize].clone() {
+            if rs.contains(&u) {
+                continue;
+            }
+            if f.op(u) == Op::RetF {
+                f.insts[u as usize].op = Op::Clobber(fret_loc);
+                f.insts[u as usize].args = Args::new(&[]);
+                continue;
+            }
+            for a in f.insts[u as usize].args.as_mut_slice() {
+                if *a == c {
+                    *a = junk;
+                }
+            }
+        }
+        for b in f.blocks.iter_mut() {
+            match &mut b.term {
+                Term::Ret(x, _, _) | Term::Cond(x, _, _) | Term::IndJump(x) if *x == c => *x = junk,
+                Term::Switch { idx, .. } if *idx == c => *idx = junk,
+                _ => {}
+            }
+        }
+        f.insts[c as usize].ty = Ty::VScal;
+        for (k, &o) in rs.iter().enumerate() {
+            if o == r {
+                f.replace(o, c);
+            } else {
+                // The other register holds nothing.
+                f.insts[o as usize].op = Op::Clobber(LOC_XREG + [8u32, 0][k.min(1)]);
+                f.insts[o as usize].args = Args::new(&[]);
+            }
+        }
+    }
+    if after.is_empty() {
+        return;
+    }
+    for bi in 0..f.blocks.len() {
+        let list = std::mem::take(&mut f.blocks[bi].insts);
+        let mut out = Vec::with_capacity(list.len() + 1);
+        for v in list {
+            out.push(v);
+            if let Some(&j) = after.get(&v) {
+                out.push(j);
+            }
+        }
+        f.blocks[bi].insts = out;
+    }
+    f.compact();
+}
+
+/// How good a candidate for "the returned value" is `v`, as the content of the
+/// integer or (`float`) the float return register: 0 = not at all (garbage), 1 = the
+/// register still holds what it held on entry (only meaningful where the return
+/// register doubles as first argument register), 2 = computed by the function. What
+/// arrived in the return register of the other kind and was moved over is computed.
+fn ret_quality(f: &Func, arch: Arch, v: V, float: bool, seen: &mut Vec<V>) -> u8 {
     let abi = abi(arch);
     if v == NOV {
         return 0;
@@ -431,7 +751,8 @@ fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
         Op::Init(l) => {
             let int_arg = abi.int_args.contains(&l);
             let fp_arg = is_freg(l) && abi.fp_args.contains(&(l - LOC_FREG));
-            if (int_arg && l == abi.ret) || (fp_arg && l - LOC_FREG == abi.fret) {
+            let same = if float { fp_arg && l - LOC_FREG == abi.fret } else { int_arg && l == abi.ret };
+            if same {
                 1
             } else if int_arg || fp_arg {
                 2
@@ -449,7 +770,7 @@ fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
             seen.push(v);
             let mut q = 1;
             for &a in f.args(v).to_vec().iter() {
-                match ret_quality(f, arch, a, seen) {
+                match ret_quality(f, arch, a, float, seen) {
                     0 => return 0,
                     2 => q = 2,
                     _ => {}
@@ -461,21 +782,21 @@ fn ret_quality(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> u8 {
         // is a result. (Cut to 32 bits and extended again it is how unoptimized code
         // reloads an `int` argument, which says nothing.)
         Op::Trunc if f.ty(v).bits() < 32 && f.ty(v) != Ty::I1 => {
-            match ret_quality(f, arch, f.arg(v, 0), seen) {
+            match ret_quality(f, arch, f.arg(v, 0), float, seen) {
                 0 => 0,
                 _ => 2,
             }
         }
         Op::Zext | Op::Sext | Op::Trunc | Op::VecFrom | Op::VecTo => {
-            ret_quality(f, arch, f.arg(v, 0), seen)
+            ret_quality(f, arch, f.arg(v, 0), float, seen)
         }
-        Op::InsLow => ret_quality(f, arch, f.arg(v, 1), seen),
+        Op::InsLow => ret_quality(f, arch, f.arg(v, 1), float, seen),
         _ => 2,
     }
 }
 
-fn is_ret_value(f: &Func, arch: Arch, v: V, seen: &mut Vec<V>) -> bool {
-    ret_quality(f, arch, v, seen) == 2
+fn is_ret_value(f: &Func, arch: Arch, v: V, float: bool, seen: &mut Vec<V>) -> bool {
+    ret_quality(f, arch, v, float, seen) == 2
 }
 
 /// Every return has a usable value and at least one of them was computed.
@@ -485,7 +806,7 @@ fn rets_return(f: &Func, arch: Arch, rets: &[usize], float: bool) -> bool {
         let Term::Ret(a, fv, _) = f.blocks[b].term else {
             return false;
         };
-        match ret_quality(f, arch, if float { fv } else { a }, &mut Vec::new()) {
+        match ret_quality(f, arch, if float { fv } else { a }, float, &mut Vec::new()) {
             0 => return false,
             2 => any = true,
             _ => {}
@@ -561,12 +882,152 @@ fn x87_returned(f: &Func, rets: &[usize]) -> bool {
     })
 }
 
+/// The two registers a RISC-V function can return a vector in, as the lifter offered
+/// them at the return that ends block `b`: (data, mask).
+fn vector_candidates(f: &Func, b: usize) -> Option<[V; 2]> {
+    let Term::Ret(_, _, xv) = f.blocks[b].term else { return None };
+    if xv == NOV {
+        return None;
+    }
+    match f.op(xv) {
+        Op::Intrin(n) if f.strs[n as usize] == VRET && f.args(xv).len() == 2 => Some([f.arg(xv, 0), f.arg(xv, 1)]),
+        _ => None,
+    }
+}
+
+/// Like `ret_quality`, for what vector register `loc` holds at a return.
+fn vector_quality(f: &Func, v: V, loc: u32, seen: &mut Vec<V>) -> u8 {
+    if v == NOV {
+        return 0;
+    }
+    match f.op(v) {
+        Op::Clobber(_) | Op::Undef | Op::Nop => 0,
+        Op::Init(l) if l == loc => 1,
+        // An argument moved over is a result; what some other register held is not.
+        Op::Init(l) => 2 * is_arg_loc(l) as u8,
+        Op::Phi => {
+            if seen.contains(&v) {
+                return 2;
+            }
+            if seen.len() > 32 {
+                return 0;
+            }
+            seen.push(v);
+            let mut q = 1;
+            for &a in f.args(v).to_vec().iter() {
+                match vector_quality(f, a, loc, seen) {
+                    0 => return 0,
+                    2 => q = 2,
+                    _ => {}
+                }
+            }
+            q
+        }
+        _ => 2,
+    }
+}
+
+/// RISC-V: `v` is the first element of a vector moved to a float register
+/// (`vfmv.f.s`), and the float type that is, where the type of the vector is known.
+fn first_element(f: &Func, v: V) -> Option<Option<Ty>> {
+    let Op::Intrin(n) = f.op(v) else { return None };
+    if f.strs[n as usize] != "vfmv_f_s" {
+        return None;
+    }
+    Some(match f.vec_ty.get(&f.res_ro(f.arg(v, 0))).map(|t| t.sew) {
+        Some(16) => Some(Ty::F16),
+        Some(32) => Some(Ty::F32),
+        Some(64) => Some(Ty::F64),
+        _ => None,
+    })
+}
+
+/// A multiple of the length of a vector register in bytes: what an epilogue computes
+/// to give back the part of the frame that holds vectors.
+fn vlenb_scaled(f: &Func, v: V) -> bool {
+    let lin = crate::opt::linear(f, v);
+    lin.stack.is_none() && lin.c == 0 && lin.terms.is_empty() && lin.vlenb != 0
+}
+
+/// RISC-V: does the function return a vector, and in which of the two registers it
+/// can be in (0: data, 1: a mask)? Only a function that is known to take or return
+/// vectors, or that reads vector arguments, is asked. The register has to hold
+/// something at every return and something computed at one of them; and where the
+/// integer return register holds a result too, the one computed last is the result
+/// (the other is a temporary left over).
+fn vector_returned(f: &Func, arch: Arch, rets: &[usize], vcall: Option<bool>) -> Option<usize> {
+    if arch != Arch::Riscv64 || vcall == Some(false) || rets.is_empty() {
+        return None;
+    }
+    if vcall != Some(true) && !takes_vectors(f) {
+        return None;
+    }
+    let when = |v: V| f.insts[v as usize].addr * 2 + (f.op(v) != Op::Phi) as u64;
+    let mut best: Option<(usize, u64)> = None;
+    for which in [0usize, 1] {
+        let loc = LOC_XREG + [8u32, 0][which];
+        let (mut any, mut latest) = (false, 0u64);
+        let mut ok = true;
+        for &b in rets {
+            let c = vector_candidates(f, b)?;
+            match vector_quality(f, c[which], loc, &mut Vec::new()) {
+                0 => {
+                    ok = false;
+                    break;
+                }
+                2 => {
+                    any = true;
+                    latest = latest.max(when(c[which]));
+                }
+                _ => {}
+            }
+        }
+        if ok && any && best.map(|b| latest > b.1).unwrap_or(true) {
+            best = Some((which, latest));
+        }
+    }
+    let (which, _) = best?;
+    if rets_return(f, arch, rets, false) {
+        let (mut vl, mut il) = (0, 0);
+        for &b in rets {
+            let (Term::Ret(a, _, _), Some(c)) = (&f.blocks[b].term, vector_candidates(f, b)) else {
+                continue;
+            };
+            // What an epilogue computes to free the frame is no result.
+            if when(c[which]) > when(*a) || vlenb_scaled(f, *a) {
+                vl += 1;
+            } else {
+                il += 1;
+            }
+        }
+        if il >= vl {
+            return None;
+        }
+    }
+    Some(which)
+}
+
+/// Does some instruction read a register a RISC-V vector argument arrives in, as the
+/// caller left it?
+pub(crate) fn takes_vectors(f: &Func) -> bool {
+    f.blocks.iter().flat_map(|b| b.insts.iter()).any(|&v| {
+        let op = f.op(v);
+        let skip = matches!(op, Op::Phi | Op::Call) || matches!(op, Op::Intrin(n) if f.strs[n as usize] == VRET);
+        !skip
+            && f.args(v)
+                .iter()
+                .any(|&a| a != NOV && matches!(f.op(a), Op::Init(l) if is_arg_loc(l)))
+    })
+}
+
 /// Decide what the function returns and rewrite every `Ret` terminator accordingly.
+/// `vcall`: whether the function is known to take or return RISC-V vectors.
 pub(crate) fn analyze_rets(
     f: &mut Func,
     arch: Arch,
     types: &TypeTable,
     info: Option<&FunctionInfo>,
+    vcall: Option<bool>,
 ) -> RetInfo {
     let rets: Vec<usize> = (0..f.blocks.len())
         .filter(|&b| matches!(f.blocks[b].term, Term::Ret(..)))
@@ -577,10 +1038,13 @@ pub(crate) fn analyze_rets(
             decided = Some(match types.get(types.resolve(r)) {
                 Type::Void => None,
                 _ if arch == Arch::X86_64 && crate::lift::is_x87_type(types, r) => Some(Ty::F80),
+                _ if arch == Arch::Riscv64 && rvv_type(types, r).is_some() => Some(Ty::VScal),
                 _ => Some(scalar_of(types, r).map(|x| x.0).unwrap_or(Ty::I64)),
             });
         }
     }
+    // Without a declared type: which of the two registers a vector is returned in.
+    let mut vreg: Option<usize> = None;
     let ty = match decided {
         Some(t) => t,
         None => {
@@ -590,8 +1054,21 @@ pub(crate) fn analyze_rets(
                 // Compiled code leaves the x87 stack empty unless it returns a
                 // `long double` there.
                 Some(Ty::F80)
+            } else if let Some(which) = vector_returned(f, arch, &rets, vcall) {
+                vreg = Some(which);
+                Some(Ty::VScal)
             } else {
                 let mut int_ok = rets_return(f, arch, &rets, false);
+                // RISC-V: giving back the part of a frame that holds vectors leaves
+                // its size in the integer return register. That is not a result.
+                let sp = abi(arch).sp;
+                let scaled = arch == Arch::Riscv64
+                    && f.hints.iter().any(|h| h.1 == sp && matches!(f.op(f.res_ro(h.0)), Op::VStackAddr(..)));
+                let left_over = |f: &Func, a: V| scaled && a != NOV && vlenb_scaled(f, a);
+                let freed = int_ok && rets.iter().all(|&b| matches!(f.blocks[b].term, Term::Ret(a, _, _) if left_over(f, a)));
+                if freed {
+                    int_ok = false;
+                }
                 // Both registers hold something: the result is what was computed
                 // last; the other one is a leftover temporary.
                 let float_like = |f: &Func, v: V| -> bool {
@@ -599,19 +1076,19 @@ pub(crate) fn analyze_rets(
                         && match f.op(v) {
                             Op::VecFrom => f.ty(f.arg(v, 0)).is_float(),
                             Op::Phi => true,
-                            _ => false,
+                            _ => first_element(f, v).is_some(),
                         }
                 };
                 if int_ok {
                     let (mut fl, mut il) = (0, 0);
                     for &b in &rets {
                         if let Term::Ret(a, fv, _) = f.blocks[b].term {
-                            if float_like(f, fv) && is_ret_value(f, arch, fv, &mut Vec::new()) {
+                            if float_like(f, fv) && is_ret_value(f, arch, fv, true, &mut Vec::new()) {
                                 // A phi sits at the top of its block, before any instruction.
                                 let when = |v: V| {
                                     f.insts[v as usize].addr * 2 + (f.op(v) != Op::Phi) as u64
                                 };
-                                if when(fv) > when(a) {
+                                if when(fv) > when(a) || left_over(f, a) {
                                     fl += 1;
                                 } else {
                                     il += 1;
@@ -645,13 +1122,24 @@ pub(crate) fn analyze_rets(
                     };
                     Some(if same { t.unwrap_or(dflt) } else { Ty::I64 })
                 } else {
-                    let f_ok = rets_return(f, arch, &rets, true);
+                    // Where the integer register only holds what freeing the frame
+                    // left, a float is the result if the function made one: what a
+                    // call left in the float register is as likely nothing.
+                    let made = |f: &Func| {
+                        rets.iter().any(|&b| matches!(f.blocks[b].term, Term::Ret(_, fv, _) if float_like(f, fv)))
+                    };
+                    let f_ok = rets_return(f, arch, &rets, true) && (!freed || made(f));
                     if f_ok {
+                        // The narrowest float type some return puts there.
                         let mut t = Ty::F64;
                         for &b in &rets {
                             if let Term::Ret(_, fv, _) = f.blocks[b].term {
-                                if f.op(fv) == Op::VecFrom && f.ty(f.arg(fv, 0)) == Ty::F32 {
-                                    t = Ty::F32;
+                                let ft = match f.op(fv) {
+                                    Op::VecFrom => f.ty(f.arg(fv, 0)),
+                                    _ => first_element(f, fv).flatten().unwrap_or(Ty::F64),
+                                };
+                                if ft.is_float() && ft.bits() < t.bits() {
+                                    t = ft;
                                 }
                             }
                         }
@@ -671,6 +1159,12 @@ pub(crate) fn analyze_rets(
         let nv = match ty {
             None => NOV,
             Some(Ty::F80) => xv,
+            Some(Ty::VScal) => match (vreg, vector_candidates(f, b)) {
+                (Some(which), Some(c)) => c[which],
+                // Declared: the lifter read the register of the declared type.
+                (None, None) => xv,
+                _ => NOV,
+            },
             Some(t) if t.is_float() => {
                 if fv == NOV {
                     NOV
@@ -694,7 +1188,7 @@ pub(crate) fn analyze_rets(
         };
         f.blocks[b].term = Term::Ret(nv, NOV, NOV);
     }
-    RetInfo { ty }
+    RetInfo { ty, vty: None }
 }
 
 /// Calls whose float return register is what the code actually reads become calls
@@ -726,20 +1220,23 @@ pub(crate) fn fix_float_returns(f: &mut Func) {
         if f.op(c) != Op::Call || uses[c as usize] != 1 || uses[r as usize] == 0 {
             continue;
         }
-        if f.ty(r) == Ty::F80 {
+        if f.ty(r) == Ty::F80 || f.ty(r) == Ty::VScal {
             // What the call left on the x87 stack is read: it returns `long double`.
-            f.insts[c as usize].ty = Ty::F80;
+            // What it left in a RISC-V vector register is read: it returns a vector.
+            f.insts[c as usize].ty = f.ty(r);
             f.replace(r, c);
             forwarded = true;
             continue;
         }
         let mut t = Ty::F64;
-        if !users[r as usize].is_empty()
-            && users[r as usize]
-                .iter()
-                .all(|&u| f.op(u) == Op::VecTo && f.ty(u) == Ty::F32)
-        {
-            t = Ty::F32;
+        for narrow in [Ty::F32, Ty::F16] {
+            if !users[r as usize].is_empty()
+                && users[r as usize]
+                    .iter()
+                    .all(|&u| f.op(u) == Op::VecTo && f.ty(u) == narrow)
+            {
+                t = narrow;
+            }
         }
         f.insts[c as usize].ty = t;
         f.insts[r as usize].op = Op::VecFrom;

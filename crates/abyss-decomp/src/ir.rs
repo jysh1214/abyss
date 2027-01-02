@@ -17,6 +17,10 @@ pub enum Ty {
     I16,
     I32,
     I64,
+    /// Half precision (`_Float16`).
+    F16,
+    /// The other sixteen-bit float format (`__bf16`): the upper half of a single.
+    BF16,
     F32,
     F64,
     /// x87 extended precision (`long double` on x86-64; ten bytes in memory).
@@ -38,7 +42,7 @@ impl Ty {
             Ty::Void | Ty::Flags => 0,
             Ty::I1 => 1,
             Ty::I8 => 8,
-            Ty::I16 => 16,
+            Ty::I16 | Ty::F16 | Ty::BF16 => 16,
             Ty::I32 | Ty::F32 => 32,
             Ty::I64 | Ty::F64 => 64,
             Ty::F80 => 80,
@@ -77,7 +81,7 @@ impl Ty {
         matches!(self, Ty::I1 | Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64)
     }
     pub fn is_float(self) -> bool {
-        matches!(self, Ty::F32 | Ty::F64)
+        matches!(self, Ty::F16 | Ty::BF16 | Ty::F32 | Ty::F64)
     }
     pub fn mask(self) -> u64 {
         match self.bits() {
@@ -108,8 +112,14 @@ pub const LOC_XREG: u32 = 64;
 pub const LOC_VL: u32 = 96;
 /// x86 flags.
 pub const LOC_FLAGS: u32 = 97;
+/// RISC-V `vxrm`, the rounding mode of the fixed-point vector instructions. Like `vl`
+/// it is not kept across calls, so a function sets it before it uses it.
+pub const LOC_VXRM: u32 = 98;
+/// RISC-V `frm`, the rounding mode floating-point instructions use when they name
+/// none of their own, as far as the function itself sets it.
+pub const LOC_FRM: u32 = 99;
 /// First stack slot location; index into `Func::slots` is `loc - LOC_SLOT`.
-pub const LOC_SLOT: u32 = 98;
+pub const LOC_SLOT: u32 = 100;
 
 pub const X86_FS: u32 = 16;
 pub const X86_GS: u32 = 17;
@@ -283,6 +293,10 @@ pub enum Op {
     Store,
     /// Entry stack pointer plus offset.
     StackAddr(i64),
+    /// RISC-V: entry stack pointer plus offset plus a multiple (not zero) of the
+    /// length of a vector register in bytes: a place in the part of a frame that
+    /// holds vectors.
+    VStackAddr(i32, i32),
     Flags(FlagKind),
     /// [flags] -> I1
     Cond(Cc),
@@ -455,9 +469,14 @@ impl BlockData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
+    /// Offset from the entry stack pointer.
     pub off: i64,
+    /// Bytes; for a slot that holds a RISC-V vector, registers.
     pub size: u8,
     pub ty: Ty,
+    /// RISC-V: how many lengths of a vector register the slot is further up (down,
+    /// when negative) from `off`. Zero in a frame without vectors.
+    pub vk: i64,
 }
 
 /// Side information about one `Op::Call`.
@@ -466,6 +485,11 @@ pub struct CallInfo {
     /// Number of integer / float register candidates following [target, sp].
     pub nint: u8,
     pub nfp: u8,
+    /// RISC-V, after those: the vector registers an argument could be in, when the
+    /// callee has no prototype (one for each of `lift_rvv::ARG_REGS`); then the vector
+    /// arguments a prototype names, in its order.
+    pub nvec: u8,
+    pub nvsig: u8,
     /// Arguments have been pruned to the real argument list (args = [target, a0, a1..]).
     pub pruned: bool,
     pub sig: Option<crate::Signature>,
@@ -474,6 +498,9 @@ pub struct CallInfo {
     pub target_addr: Option<u64>,
     /// Entry-relative stack pointer at the call, when known.
     pub sp_off: Option<i64>,
+    /// RISC-V: the lengths of a vector register on top of that, in a frame that has
+    /// vectors in it.
+    pub sp_vk: i64,
     /// Prototype from the built-in table of C library functions.
     pub known: Option<crate::known::Known>,
 }
@@ -499,6 +526,20 @@ pub struct Func {
     pub param_home: Vec<(u16, u32)>,
     /// The code is RISC-V: decides what the locations from `LOC_XREG` on hold.
     pub riscv: bool,
+    /// RISC-V: the vector type of a value, as the instruction that makes it says (and,
+    /// after `rvvty::infer_types`, as the instructions that take it say).
+    pub vec_ty: std::collections::HashMap<V, crate::rvvty::RvvTy>,
+    /// RISC-V: (instruction, operand, type): the type an instruction takes one of its
+    /// operands as.
+    pub vec_uses: Vec<(V, u8, crate::rvvty::RvvTy)>,
+    /// RISC-V: values made by instructions that only move elements about.
+    pub vec_moved: std::collections::HashSet<V>,
+    /// RISC-V: values made by instructions that compute the same bits of signed and of
+    /// unsigned elements.
+    pub vec_free: std::collections::HashSet<V>,
+    /// RISC-V: fixed-point instructions that round nothing (a shift by zero) and so
+    /// have no rounding mode among their operands.
+    pub vec_unrounded: std::collections::HashSet<V>,
     /// Width in bits of the widest x86 vector register the function names.
     pub vec_bits: u32,
     /// Reverse post-order of reachable blocks, and each block's index in it.
@@ -608,7 +649,7 @@ impl Func {
             } else {
                 Ty::I16
             }
-        } else if loc == LOC_VL {
+        } else if loc == LOC_VL || loc == LOC_VXRM || loc == LOC_FRM {
             Ty::I64
         } else if loc == LOC_FLAGS {
             Ty::Flags

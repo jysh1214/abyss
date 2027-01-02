@@ -186,21 +186,57 @@
 72c	c.jr	ra
 72e	flt.d	a0, fa0, fa1
 732	c.jr	ra
-734	c.addi	sp, -0x20
-736	c.sdsp	ra, 0x18(sp)
-738	c.sdsp	s0, 0x10(sp)
-73a	c.sdsp	s1, 0x8(sp)
-73c	c.mv	s0, a0
-73e	c.li	a1, 0x3
-740	jal	ra, 0x5c6
-744	c.mv	s1, a0
-746	c.li	a1, 0x1
-748	c.li	a2, 0x2
-74a	c.mv	a0, s0
-74c	jal	ra, 0x6b0
-750	c.addw	a0, s1
-752	c.ldsp	ra, 0x18(sp)
-754	c.ldsp	s0, 0x10(sp)
-756	c.ldsp	s1, 0x8(sp)
-758	c.addi16sp	sp, 0x20
+734	fcvt.h.d	fa5, fa0, dyn
+738	fcvt.d.h	fa0, fa5
+73c	c.jr	ra
+73e	fcvt.h.d	fa5, fa1, dyn
+742	fcvt.h.d	fa4, fa0, dyn
+746	fcvt.s.h	fa5, fa5
+74a	fcvt.s.h	fa4, fa4
+74e	fadd.s	fa5, fa4, fa5, dyn
+752	fcvt.h.s	fa5, fa5, dyn
+756	fcvt.d.h	fa0, fa5
 75a	c.jr	ra
+75c	fcvt.h.d	fa5, fa0, dyn
+760	fcvt.h.d	fa4, fa1, dyn
+764	fcvt.s.h	fa5, fa5
+768	fcvt.s.h	fa4, fa4
+76c	fli.s	fa3, 0.5
+770	fmsub.s	fa5, fa5, fa4, fa3, dyn
+774	fcvt.h.s	fa5, fa5, dyn
+778	fcvt.d.h	fa0, fa5
+77c	c.jr	ra
+77e	fcvt.h.d	fa5, fa1, dyn
+782	fcvt.h.d	fa4, fa0, dyn
+786	fcvt.s.h	fa5, fa5
+78a	fcvt.s.h	fa4, fa4
+78e	flt.s	a0, fa4, fa5
+792	c.jr	ra
+794	fcvt.h.d	fa5, fa0, dyn
+798	fcvt.s.h	fa5, fa5
+79c	fcvt.l.s	a0, fa5, rtz
+7a0	c.jr	ra
+7a2	flh	fa5, 0x2(a0)
+7a6	fcvt.d.h	fa0, fa5
+7aa	c.jr	ra
+7ac	fcvt.h.d	fa5, fa0, dyn
+7b0	fsh	fa5, 0x4(a0)
+7b4	c.jr	ra
+7b6	c.addi	sp, -0x20
+7b8	c.sdsp	ra, 0x18(sp)
+7ba	c.sdsp	s0, 0x10(sp)
+7bc	c.sdsp	s1, 0x8(sp)
+7be	c.mv	s0, a0
+7c0	c.li	a1, 0x3
+7c2	jal	ra, 0x5c6
+7c6	c.mv	s1, a0
+7c8	c.li	a1, 0x1
+7ca	c.li	a2, 0x2
+7cc	c.mv	a0, s0
+7ce	jal	ra, 0x6b0
+7d2	c.addw	a0, s1
+7d4	c.ldsp	ra, 0x18(sp)
+7d6	c.ldsp	s0, 0x10(sp)
+7d8	c.ldsp	s1, 0x8(sp)
+7da	c.addi16sp	sp, 0x20
+7dc	c.jr	ra

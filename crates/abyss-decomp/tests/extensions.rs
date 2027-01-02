@@ -36,6 +36,30 @@ const RV_MASKED: &[u8] = &[
     0x01, 0x57, 0xb4, 0x80, 0x00, 0x27, 0xe4, 0x05, 0x02, 0x82, 0x80,
 ];
 
+/// A context that knows one thing: whether functions take or return vectors.
+struct VectorCall(Option<bool>);
+
+impl Context for VectorCall {
+    fn symbol_at(&self, _addr: u64) -> Option<String> {
+        None
+    }
+    fn symbol_containing(&self, _addr: u64) -> Option<(String, u64)> {
+        None
+    }
+    fn read(&self, _addr: u64, _len: usize) -> Option<Vec<u8>> {
+        None
+    }
+    fn signature_at(&self, _addr: u64) -> Option<Signature> {
+        None
+    }
+    fn line_at(&self, _addr: u64) -> Option<u32> {
+        None
+    }
+    fn vector_call_at(&self, _addr: u64) -> Option<bool> {
+        self.0
+    }
+}
+
 fn clean(d: &Decompiled) {
     assert_eq!(d.stats.unlifted, 0, "{}", d.text);
     assert!(!d.text.contains("__asm"), "{}", d.text);
@@ -186,8 +210,26 @@ fn riscv_vector_result_takes_the_old_destination_only_where_it_is_kept() {
     // Same vl, new element type, and from here on elements are kept (tu, mu): the
     // masked add takes v8 as it was, the mask v0 and the vl.
     assert!(d.text.contains("v2 = vtype_e32_m2_tu_mu(v1);"), "{}", d.text);
-    assert!(d.text.contains("vadd_vi_keep_m(v8, v8, 1, v0, v2)"), "{}", d.text);
-    // v8 and v0 come from the caller, and the output says so.
+    // v8 and v0 come from the caller: they are where the first vector argument and
+    // the first mask argument arrive.
+    assert!(d.text.contains("vadd_vi_keep_m(varg0, varg0, 1, vmask, v2)"), "{}", d.text);
+    // The instructions that take them say what they are: a mask of a bit for each
+    // sixteen of a register, and 32-bit elements in groups of two registers.
+    assert!(d.text.contains("vbool16_t vmask, vint32m2_t varg0)"), "{}", d.text);
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    // Of a function known to take no vectors they are registers nobody set, and the
+    // output says so. Keeping part of such a destination keeps nothing in particular:
+    // the operation is shown without it.
+    let d = decompile(
+        Arch::Riscv64,
+        RV_MASKED,
+        0x1000,
+        None,
+        &TypeTable::default(),
+        &VectorCall(Some(false)),
+        &Options::default(),
+    );
+    assert!(d.text.contains("vadd_vi_m(v8, 1, v0, v2)"), "{}", d.text);
     assert!(d.warnings.iter().any(|w| w.contains("reads register v8")), "{:?}", d.warnings);
 }
 
@@ -269,6 +311,7 @@ fn riscv_hints_and_cache_operations_are_named_statements() {
         "__cbo_zero(arg0);",
         "__builtin_prefetch(arg1 + 32, 1);",
         "__builtin_riscv_pause();",
+        "__ntl_p1();",
         "__wrs_nto();",
     ] {
         assert!(d.text.contains(what), "{what}\n{}", d.text);

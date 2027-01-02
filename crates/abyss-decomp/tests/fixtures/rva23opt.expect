@@ -1,0 +1,61 @@
+c_clmul	0x3, 0x3	I	5
+c_clmul	0xffffffffffffffffull, 0xffffffffffffffffull	I	6148914691236517205
+c_clmul	0x8000000000000001ull, 0x1b	I	9223372036854775835
+c_clmulh	0x3, 0x3	I	0
+c_clmulh	0xffffffffffffffffull, 0xffffffffffffffffull	I	6148914691236517205
+c_clmulh	0x8000000000000001ull, 0x1b	I	13
+c_clmulr	0x3, 0x3	I	0
+c_clmulr	0xffffffffffffffffull, 0xffffffffffffffffull	I	12297829382473034410
+c_clmulr	0x8000000000000001ull, 0x1b	I	27
+f_add	1.5, 2.25	F	3.75
+f_add	2049.0, 1.0	F	2048
+f_add	0.1, 0.2	F	0.2998046875
+f_add	65504.0, 65504.0	F	inf
+f_arith	7.0, 2.0, 3.0	F	7.5
+f_arith	1.0, 3.0, 0.1	F	-0.066650390625
+f_sqrt	2.0	F	1.4140625
+f_sqrt	6.25	F	2.5
+f_sqrt	1e-7	F	0.0003452301025390625
+f_fma	1.5, 2.5, 0.25	F	4
+f_fma	3.0, 3.0, -9.0	F	0
+f_consts	4.0	F	5.5
+f_consts	0.1	F	2.57421875
+f_min	1.0, -2.0	F	-2
+f_min	0.5, 0.25	F	0.25
+f_neg_abs	3.5	F	-3.5
+f_neg_abs	-0.1	F	-0.0999755859375
+f_less	1.0, 1.0001	I	0
+f_less	1.0, 1.01	I	1
+f_less	-2.0, -3.0	I	0
+f_to_int	-7.9	I	18446744073709551609
+f_to_int	65504.0	I	65504
+f_to_int	0.99	I	0
+i_to_half	12345	F	12344
+i_to_half	-100000	F	-inf
+i_to_half	2049	F	2048
+u_to_half	4097u	F	4096
+u_to_half	7u	F	7
+f_bf16	1.0	F	1
+f_bf16	0.1	F	0.10009765625
+f_bf16	3.1415927	F	3.140625
+f_bf16	-1e30	F	-1.0002555517425873e+30
+f_bf16	1.00390625	F	1
+a_add8	250, 10	I	64004
+a_add8	1, 2	I	259
+a_swap16	0x1234, 0xabcd	I	305441741
+a_and8	0xf3, 0x3c	I	62256
+a_or16	0x0f00, 0x00f1	I	251662321
+a_xor8	0xff, 0x0f	I	65520
+a_max8	0x80, 0x7f	I	32895
+a_max8	5, 3	I	1285
+a_minu16	0x8000, 0x7fff	I	2147516415
+a_minu16	3, 9	I	196611
+a_cas32	5, 5, 9	I	9000063
+a_cas32	5, 6, 9	I	5000050
+a_cas32	0xffffffffu, 0xffffffffu, 1	I	30065771069
+a_cas64	5, 5, 9	I	9000063
+a_cas64	0x123456789abcdefull, 0, 1	I	9018408213812487446
+a_cas8	0x85, 0x85, 0x7f	I	127001313
+a_cas8	0x85, 0x05, 0x7f	I	133001330
+a_cas16	0x8005, 0x8005, 0xffff	I	65535426017
+a_cas16	1, 2, 3	I	1000010

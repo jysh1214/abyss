@@ -27,10 +27,12 @@ away="$work.away"
 profile=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rva23.XXXXXX")
 # A program that leaks memory.
 leaky=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-leak.XXXXXX")
+# Vector code written with intrinsics, for the RVA23 profile.
+vectors=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rvv.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -397,6 +399,40 @@ if [ -n "$riscv" ]; then
     has 'exited with status 0'; has 'acc='
     run "rva23 prof" "$abyss" prof record -V plain@riscv64 -- demo dot 100000
     has 'qemu plugin'; has 'vec_dot'
+
+    # Vector code written with intrinsics, with its debug information: vectors as
+    # arguments and results, a vector kept in the frame across a call, the rounding
+    # mode of the fixed-point instructions, half precision.
+    cp "$here"/tests/rvv/rvv.c "$vectors"/
+    cd "$vectors" || exit 2
+    build_rvv='mkdir -p {build} && $CC $OPT -march=rva23u64 rvv.c -o {build}/rvv'
+    run "rvv init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+    run "rvv build" env OPT=-O2 "$abyss" build -V plain@riscv64 --no-analyze -- sh -c "$build_rvv"
+    ok; has 'indexed .*rvv'
+    run "rvv arguments" "$abyss" -V plain@riscv64 dec vadd3
+    ok; has 'vint32m1_t vadd3\(vint32m1_t a, vint32m1_t b, vint32m1_t c, size_t vl\)'
+    has 'return vadd_vv\(vadd_vv\(a, b, v[0-9]+\), c, v[0-9]+\);'; lacks 'warning'
+    run "rvv frame" "$abyss" -V plain@riscv64 dec keep_across_call
+    ok; has 'note\(\);'; has 'return vmul_vv\(vadd_vv\(a, b, '; lacks 'warning|vlenb|vs1r|__asm'
+    run "rvv call" "$abyss" -V plain@riscv64 dec user
+    ok; has 'vse32_v\(vlib_add\(v[0-9]+, v[0-9]+, vl\), d, '; lacks 'warning'
+    run "rvv rounding" "$abyss" -V plain@riscv64 dec two_modes
+    ok; has 'vaaddu_vv\(v[0-9]+, v[0-9]+, rnu, vl\)'; has 'vaaddu_vv\(v[0-9]+, v[0-9]+, rdn, vl\)'; lacks 'csr|warning'
+    has 'vuint8m1_t v[0-9]+ = vle8_v\(a, vl\);'
+    run "rvv half" "$abyss" -V plain@riscv64 dec half_add
+    ok; has '_Float16 half_add\(_Float16 a, _Float16 b\)'; has 'return \(_Float16\)\(\(float\)a \+ \(float\)b\);'
+    run "rvv run" "$abyss" run -V plain@riscv64 -- rvv
+    has 'exited with status 0'; has 'sum=83119 half=3.75 calls=1'
+    # Unoptimized, every vector lives in the part of the frame whose size the machine
+    # decides: the debug information places the variables there, and they are named.
+    run "rvv build O0" env OPT=-O0 "$abyss" build -V plain@riscv64 --no-analyze -- sh -c "$build_rvv"
+    ok; has 'indexed .*rvv'
+    run "rvv O0 locals" "$abyss" -V plain@riscv64 dec two_modes
+    ok; has 'vuint8m1_t up = vaaddu_vv'; has 'rnu'; has 'vuint8m1_t dn = vaaddu_vv'; has 'rdn'; lacks 'vlenb|computed amount'
+    run "rvv O0 frame" "$abyss" -V plain@riscv64 dec keep_across_call
+    ok; has 'note\(\);'; has 'return vmul_vv'; lacks 'vlenb|computed amount'
+    run "rvv O0 run" "$abyss" run -V plain@riscv64 -- rvv
+    has 'exited with status 0'; has 'sum=83119 half=3.75 calls=1'
 fi
 
 echo "$pass checks passed, $fail failed"

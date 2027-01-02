@@ -1,5 +1,8 @@
 //! RISC-V vector extension (V 1.0, and the bit manipulation of Zvbb): decoding and
-//! text.
+//! text. Also what the RVA23 profile leaves optional on vectors: carry-less
+//! multiplication (Zvbc), the conversions and the multiply-add of the other sixteen-bit
+//! float format (Zvfbfmin, Zvfbfwma), and vector cryptography (Zvkned, Zvknha/b, Zvkg,
+//! Zvksed, Zvksh: what Zvkng and Zvksg are made of).
 //!
 //! One description serves both the printer and the lifter: the mnemonic as
 //! `llvm-objdump` spells it, where the result goes, and the operands in the order the
@@ -68,14 +71,49 @@ impl VInsn {
     }
 }
 
-/// The opcodes the vector extension lives in: OP-V, and the float load / store
-/// opcodes with a vector width.
+/// The opcodes the vector extension lives in: OP-V, OP-VE (cryptography), and the
+/// float load / store opcodes with a vector width.
 pub fn is_vector_word(w: u32) -> bool {
     match w & 0x7f {
-        0x57 => true,
+        0x57 | 0x77 => true,
         0x07 | 0x27 => matches!((w >> 12) & 7, 0 | 5 | 6 | 7),
         _ => false,
     }
+}
+
+/// The control register an instruction rounds by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rounding {
+    /// `vxrm`: averaging additions, scaling shifts, narrowing with saturation.
+    Fixed,
+    /// `frm`: floating-point arithmetic and the conversions that can be inexact.
+    Float,
+}
+
+/// Names of the fixed-point rounding modes, by the value of `vxrm`.
+pub const VXRM_NAMES: [&str; 4] = ["rnu", "rne", "rdn", "rod"];
+/// Names of the floating-point rounding modes, by the value of `frm`.
+pub const FRM_NAMES: [&str; 5] = ["rne", "rtz", "rdn", "rup", "rmm"];
+
+/// Which rounding mode the vector instruction called `name` (as the assembler or the
+/// decompiler spells it: `vaaddu.vv`, `vaaddu_vv_m`) depends on, if any.
+pub fn rounding(name: &str) -> Option<Rounding> {
+    let stem = name.split(['.', '_']).next().unwrap_or(name);
+    if matches!(stem, "vaaddu" | "vaadd" | "vasubu" | "vasub" | "vsmul" | "vssrl" | "vssra" | "vnclipu" | "vnclip") {
+        return Some(Rounding::Fixed);
+    }
+    let float = match stem {
+        "vfadd" | "vfsub" | "vfrsub" | "vfmul" | "vfdiv" | "vfrdiv" | "vfsqrt" | "vfrec7" | "vfmadd" | "vfnmadd"
+        | "vfmsub" | "vfnmsub" | "vfmacc" | "vfnmacc" | "vfmsac" | "vfnmsac" | "vfwadd" | "vfwsub" | "vfwmul"
+        | "vfwmacc" | "vfwnmacc" | "vfwmsac" | "vfwnmsac" | "vfwmaccbf16" | "vfredosum" | "vfredusum"
+        | "vfwredosum" | "vfwredusum" | "vfncvtbf16" => true,
+        // Conversions: not those that name their own rounding, nor the exact ones
+        // (an integer or a float made twice as wide).
+        "vfcvt" | "vfncvt" => !name.contains("rtz") && !name.contains("rod"),
+        "vfwcvt" => !name.contains("rtz") && (name.contains(".x") || name.contains("_x")) && !name.contains("f.x") && !name.contains("f_x"),
+        _ => false,
+    };
+    float.then_some(Rounding::Float)
 }
 
 /// Text of a `vtype` immediate: `e8, m1, ta, ma`. `None` for reserved settings.
@@ -218,9 +256,17 @@ pub fn group_sizes(v: &VInsn, vtype: u16) -> Sizes {
             }
         }
         VKind::Arith => {
-            let narrows = matches!(stem, "vnsrl" | "vnsra" | "vnclip" | "vnclipu" | "vfncvt");
+            let narrows =
+                matches!(stem, "vnsrl" | "vnsra" | "vnclip" | "vnclipu" | "vfncvt" | "vfncvtbf16");
             let widens = stem.starts_with("vw") || stem.starts_with("vfw");
-            if sfx == "vs" {
+            let cipher = stem.starts_with("vaes") || stem.starts_with("vsm4");
+            if sfx == "vs" && cipher {
+                // One group of elements (a round key) for every group of the
+                // destination: it is in one register.
+                if let Some(&k) = vecs.first() {
+                    args[k] = 1;
+                }
+            } else if sfx == "vs" {
                 // A reduction: the result and the start value are one element.
                 dst = 1;
                 if let Some(&k) = vecs.get(1) {
@@ -298,6 +344,7 @@ pub fn decode(w: u32) -> Option<VInsn> {
     match w & 0x7f {
         0x57 if (w >> 12) & 7 == 7 => config(w),
         0x57 => arith(w),
+        0x77 => crypto(w),
         0x07 => memory(w, true),
         0x27 => memory(w, false),
         _ => None,
@@ -510,6 +557,8 @@ const MUL_OPS: &[(u32, &str, u8, Form)] = &[
     (0x09, "vaadd", VV | VX, Form::Bin),
     (0x0a, "vasubu", VV | VX, Form::Bin),
     (0x0b, "vasub", VV | VX, Form::Bin),
+    (0x0c, "vclmul", VV | VX, Form::Bin),
+    (0x0d, "vclmulh", VV | VX, Form::Bin),
     (0x0e, "vslide1up", VX, Form::Bin),
     (0x0f, "vslide1down", VX, Form::Bin),
     (0x18, "vmandn", VV, Form::Mask),
@@ -589,6 +638,7 @@ const FP_OPS: &[(u32, &str, u8, Form)] = &[
     (0x34, "vfwadd", VV | VX, Form::Wide),
     (0x36, "vfwsub", VV | VX, Form::Wide),
     (0x38, "vfwmul", VV | VX, Form::Bin),
+    (0x3b, "vfwmaccbf16", VV | VX, Form::MulAdd),
     (0x3c, "vfwmacc", VV | VX, Form::MulAdd),
     (0x3d, "vfwnmacc", VV | VX, Form::MulAdd),
     (0x3e, "vfwmsac", VV | VX, Form::MulAdd),
@@ -608,6 +658,7 @@ const FP_CONVERT: &[(u8, &str)] = &[
     (0x0a, "vfwcvt.f.xu.v"),
     (0x0b, "vfwcvt.f.x.v"),
     (0x0c, "vfwcvt.f.f.v"),
+    (0x0d, "vfwcvtbf16.f.f.v"),
     (0x0e, "vfwcvt.rtz.xu.f.v"),
     (0x0f, "vfwcvt.rtz.x.f.v"),
     (0x10, "vfncvt.xu.f.w"),
@@ -618,7 +669,60 @@ const FP_CONVERT: &[(u8, &str)] = &[
     (0x15, "vfncvt.rod.f.f.w"),
     (0x16, "vfncvt.rtz.xu.f.w"),
     (0x17, "vfncvt.rtz.x.f.w"),
+    (0x1d, "vfncvtbf16.f.f.w"),
 ];
+
+/// Vector cryptography (OP-VE). All of it works on groups of elements (128 or 256
+/// bits), never under a mask; `.vs` takes one group of its source for every group of
+/// the destination; `.vi` has a round number.
+fn crypto(w: u32) -> Option<VInsn> {
+    let f3 = (w >> 12) & 7;
+    let f6 = w >> 26;
+    let vm = (w >> 25) & 1 == 1;
+    let vd = VArg::V(((w >> 7) & 31) as u8);
+    let s1 = ((w >> 15) & 31) as u8;
+    let vs2 = VArg::V(((w >> 20) & 31) as u8);
+    if f3 != 2 || !vm {
+        return None;
+    }
+    // (name, the destination is an operand too)
+    let unary = |s1: u8, vs: bool| -> Option<(&'static str, bool)> {
+        Some(match (s1, vs) {
+            (0, false) => ("vaesdm.vv", true),
+            (0, true) => ("vaesdm.vs", true),
+            (1, false) => ("vaesdf.vv", true),
+            (1, true) => ("vaesdf.vs", true),
+            (2, false) => ("vaesem.vv", true),
+            (2, true) => ("vaesem.vs", true),
+            (3, false) => ("vaesef.vv", true),
+            (3, true) => ("vaesef.vs", true),
+            (7, true) => ("vaesz.vs", true),
+            (16, false) => ("vsm4r.vv", true),
+            (16, true) => ("vsm4r.vs", true),
+            (17, false) => ("vgmul.vv", true),
+            _ => return None,
+        })
+    };
+    let (name, reads_dst, args) = match f6 {
+        0x28 | 0x29 => {
+            let (name, rd) = unary(s1, f6 == 0x29)?;
+            (name, rd, vec![vs2])
+        }
+        0x20 => ("vsm3me.vv", false, vec![vs2, VArg::V(s1)]),
+        0x21 => ("vsm4k.vi", false, vec![vs2, VArg::Imm(s1 as i64)]),
+        0x22 => ("vaeskf1.vi", false, vec![vs2, VArg::Imm(s1 as i64)]),
+        0x2a => ("vaeskf2.vi", true, vec![vs2, VArg::Imm(s1 as i64)]),
+        0x2b => ("vsm3c.vi", true, vec![vs2, VArg::Imm(s1 as i64)]),
+        0x2c => ("vghsh.vv", true, vec![vs2, VArg::V(s1)]),
+        0x2d => ("vsha2ms.vv", true, vec![vs2, VArg::V(s1)]),
+        0x2e => ("vsha2ch.vv", true, vec![vs2, VArg::V(s1)]),
+        0x2f => ("vsha2cl.vv", true, vec![vs2, VArg::V(s1)]),
+        _ => return None,
+    };
+    let mut v = VInsn::new(name, VKind::Arith, Some(vd), args);
+    v.reads_dst = reads_dst;
+    Some(v)
+}
 
 fn arith(w: u32) -> Option<VInsn> {
     let f3 = (w >> 12) & 7;

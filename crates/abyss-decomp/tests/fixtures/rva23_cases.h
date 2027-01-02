@@ -35,3 +35,7 @@ D(f_floor, -2.5); D(f_ceil, -2.5); D(f_trunc, -2.5); D(f_round, -2.5); D(f_even,
 D(f_round, 2.5); D(f_even, 2.5); D(f_even, 3.5);
 D(f_minimum, 1.0, -2.0); D(f_maximum, 1.0, -2.0);
 U(f_lesseq, 1.0, 1.0); U(f_lesseq, 2.0, 1.0); U(f_less, 1.0, 1.0); U(f_less, 0.5, 1.0);
+D(f_half, 1.5); D(f_half, 0.1); D(f_half, 100000.0); D(f_half, -3.0000001); D(f_half, 1e-7);
+D(f_half_sum, 1.5, 2.25); D(f_half_sum, 2049.0, 1.0); D(f_half_sum, 0.1, 0.2);
+D(f_half_scale, 3.0, 0.25); D(f_half_scale, 1000.0, 1000.0);
+U(f_half_less, 1.0, 1.0001); U(f_half_less, 1.0, 1.01); U(f_half_int, -7.9); U(f_half_int, 65504.0);

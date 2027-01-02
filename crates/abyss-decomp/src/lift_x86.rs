@@ -1311,11 +1311,14 @@ fn x_syscall(l: &mut Lifter) {
         CallInfo {
             nint: 7,
             nfp: 0,
+            nvec: 0,
+            nvsig: 0,
             pruned: false,
             sig: None,
             tail: false,
             target_addr: None,
             sp_off: None,
+            sp_vk: 0,
             known: None,
         },
     );

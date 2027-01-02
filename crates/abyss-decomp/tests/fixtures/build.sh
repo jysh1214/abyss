@@ -3,13 +3,16 @@
 #
 #   ./build.sh                 the checked-in fixtures (q_{x86,rv}_{O0,O2} + objdump text)
 #   ./build.sh rva23           the fixtures built for the RVA23 profile: q_rv_rva23,
-#                              b_rv_rva23 (rva23.c) + objdump text, and rva23.expect
+#                              b_rv_rva23 (rva23.c), b_rv_rva23opt (rva23opt.c, with the
+#                              optional scalar extensions) + objdump text, and
+#                              rva23.expect, rva23opt.expect
 #   ./build.sh corpus <dir>    the big static-libc corpus for tests/corpus.rs and the
 #                              whole-.text decoder test (not checked in)
 #   ./build.sh roundtrip <dir> compile the printed pseudo-C of every quality.c function
 #                              with clang and compare its results with a native build
-#   ./build.sh rvv             rvv.objdump: encodings of the RISC-V vector extension as
-#                              llvm-objdump prints them (needs only UP)
+#   ./build.sh rvv             rvv.objdump: encodings of the RISC-V vector extension and
+#                              of vector cryptography as llvm-objdump prints them
+#                              (needs only UP)
 #   ./build.sh rvx             rvx.objdump: the same for all other RISC-V instructions
 #
 # Needs clang/llvm 23.1.0 and a RISC-V Linux sysroot:
@@ -23,15 +26,19 @@ UP=${UP:?set UP to the bin directory of an LLVM 23.1 install}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 if [ "${1:-}" = rvv ] || [ "${1:-}" = rvx ]; then
-    # Every encoding rvv.py (the vector extension) or rvx.py (everything else) lists,
-    # assembled as raw words and disassembled again with the extensions of the RVA23
-    # profile switched on; the test compares our text with llvm-objdump's for the
-    # selection kept here. To check all of them, compare against the unfiltered list
-    # ($WORK/all.objdump; "address, word, text" on each line).
+    # Every encoding rvv.py (the vector extension and vector cryptography) or rvx.py
+    # (everything else) lists, assembled as raw words and disassembled again with all
+    # that the RVA23 profiles name switched on: what a kernel must have (rva23s64,
+    # which includes what a program must have) and what either may have. The test
+    # compares our text with llvm-objdump's for the selection kept here. To check all
+    # of them, compare against the unfiltered list ($WORK/all.objdump; "address, word,
+    # text" on each line).
+    RVATTR=+rva23s64,+zvkng,+zvksg,+zvbc,+zabha,+zacas,+zfh,+zvfh,+zbc,+zfbfmin,+zvfbfmin,+zvfbfwma
+    RVATTR=$RVATTR,+experimental-zicfilp,+experimental-zicfiss
     WORK=$(mktemp -d)
     python3 "$HERE/$1.py" words > "$WORK/words.s"
-    "$UP/llvm-mc" -triple=riscv64 -mattr=+rva23u64 -filetype=obj "$WORK/words.s" -o "$WORK/words.o"
-    "$UP/llvm-objdump" -d -M no-aliases --mattr=+rva23u64 "$WORK/words.o" |
+    "$UP/llvm-mc" -triple=riscv64 -mattr=$RVATTR -filetype=obj "$WORK/words.s" -o "$WORK/words.o"
+    "$UP/llvm-objdump" -d -M no-aliases --mattr=$RVATTR "$WORK/words.o" |
         sed -n 's/^ *\([0-9a-f]*\):[ \t]*\([0-9a-f]*\)[ \t]*\(.*\)$/\1\t\2\t\3/p' |
         sed -e 's/[ \t]*#.*$//' -e 's/ <[^>]*>//g' -e 's/[ \t]*$//' > "$WORK/all.objdump"
     if [ "$1" = rvv ]; then
@@ -84,19 +91,25 @@ fi
 cd "$HERE"
 if [ "${1:-}" = rva23 ]; then
     # The RVA23 profile: quality.c again, and one function for each kind of instruction
-    # the profile adds (rva23.c). The host build of rva23.c prints what its functions
-    # return for the cases in rva23_cases.h.
+    # the profile adds (rva23.c) or leaves optional (rva23opt.c, built with those
+    # extensions on). The host builds of the two print what their functions return for
+    # the cases in rva23_cases.h and rva23opt_cases.h.
     # shellcheck disable=SC2086
     "$UP/clang" $RV -O2 -g -march=rva23u64 $MAP "$SRC" -o q_rv_rva23
     # shellcheck disable=SC2086
     "$UP/clang" $RV -O2 -g -march=rva23u64 $MAP rva23.c -lm -o b_rv_rva23
+    # shellcheck disable=SC2086
+    "$UP/clang" $RV -O2 -g -march=rva23u64_zbc_zfh_zfbfmin_zabha_zacas $MAP rva23opt.c -lm -o b_rv_rva23opt
     strip_rv q_rv_rva23 > q_rv_rva23.objdump
     strip_rv b_rv_rva23 > b_rv_rva23.objdump
+    strip_rv b_rv_rva23opt > b_rv_rva23opt.objdump
     HOSTCHECK=$(mktemp)
-    "$UP/clang" -O2 -DHOST_CHECK rva23.c -lm -o "$HOSTCHECK"
-    "$HOSTCHECK" > rva23.expect
+    for f in rva23 rva23opt; do
+        "$UP/clang" -O2 -DHOST_CHECK $f.c -lm -o "$HOSTCHECK"
+        "$HOSTCHECK" > $f.expect
+    done
     rm -f "$HOSTCHECK"
-    ls -l q_rv_rva23 b_rv_rva23 rva23.expect
+    ls -l q_rv_rva23 b_rv_rva23 b_rv_rva23opt rva23.expect rva23opt.expect
     exit 0
 fi
 for O in O0 O2; do

@@ -102,6 +102,27 @@ N double f_maximum(double a, double b) {
 N int f_lesseq(double a, double b) { return __builtin_islessequal(a, b); }
 N int f_less(double a, double b) { return __builtin_isless(a, b); }
 
+// Zfhmin: half precision is loaded, stored and converted; its arithmetic is done in
+// single precision and rounded back
+N double f_half(double a) {
+    _Float16 h = a;
+    return h;
+}
+N double f_half_sum(double a, double b) {
+    _Float16 x = a, y = b;
+    _Float16 r = x + y;
+    return r;
+}
+N double f_half_scale(double a, double b) {
+    _Float16 x = a;
+    _Float16 r = x * (_Float16)b - (_Float16)0.5;
+    return r;
+}
+N int f_half_less(double a, double b) { return (_Float16)a < (_Float16)b; }
+N long f_half_int(double a) { return (long)(_Float16)a; }
+N double h_load(const _Float16 *p) { return p[1]; }
+N void h_store(_Float16 *p, double v) { p[2] = v; }
+
 #ifdef HOST_CHECK
 #include <stdio.h>
 // name <TAB> arguments <TAB> I or F <TAB> value

@@ -190,17 +190,27 @@ pub(crate) fn analyze(
         if opt::split_cond_phis(&mut f) {
             opt::simplify(&mut f);
         }
-        if arch == Arch::Riscv64 && crate::lift_rvv::join_groups(&mut f) {
+        if arch == Arch::Riscv64 && (crate::lift_rvv::join_groups(&mut f) | crate::lift_rvv::join_fields(&mut f)) {
             opt::simplify(&mut f);
         }
         calls::prune_calls(&mut f, arch, types, ctx);
-        let ret = calls::analyze_rets(&mut f, arch, types, info);
+        calls::vector_results(&mut f, arch);
+        let vcall = if arch == Arch::Riscv64 { ctx.vector_call_at(addr) } else { None };
+        let ret = calls::analyze_rets(&mut f, arch, types, info, vcall);
         opt::dce(&mut f);
         calls::fix_float_returns(&mut f);
         opt::simplify(&mut f);
         let dbg = info.map(|i| DbgVars::build(i, types, arch, &f));
         let extents = dbg.as_ref().map(|d| d.extents()).unwrap_or_default();
         crate::stack::promote(&mut f, arch, &extents, addr);
+        if arch == Arch::Riscv64 && f.strs.iter().any(|s| s == crate::lift_rv::VLENB) {
+            // A frame with vectors in it: once the addresses kept in slots are values,
+            // the vectors saved in the frame are too.
+            opt::simplify(&mut f);
+            opt::dce(&mut f);
+            let extents = dbg.as_ref().map(|d| d.scaled_extents()).unwrap_or_default();
+            crate::stack::promote_vectors(&mut f, &extents, addr);
+        }
         let abi = abi(arch);
         let mut arg_locs: Vec<u32> = abi.int_args.to_vec();
         arg_locs.extend(abi.fp_args.iter().map(|r| LOC_FREG + r));
@@ -210,11 +220,28 @@ pub(crate) fn analyze(
                 opt::simplify(&mut f);
             }
             opt::dce(&mut f);
-            if !opt::narrow(&mut f, &arg_locs) {
+            let retyped = arch == Arch::Riscv64 && opt::retype_loads(&mut f);
+            if !opt::narrow(&mut f, &arg_locs) && !retyped {
                 break;
             }
         }
         opt::dce(&mut f);
+        let mut ret = ret;
+        if arch == Arch::Riscv64 {
+            crate::lift_rv::drop_return_guards(&mut f);
+            // Types of the vector values, while the operands are where the lifter
+            // put them.
+            let declared = info.and_then(|i| i.ret).and_then(|t| crate::rvvty::rvv_type(types, t));
+            crate::rvvty::infer_types(&mut f, declared.filter(|_| ret.ty == Some(Ty::VScal)));
+            if ret.ty == Some(Ty::VScal) {
+                ret.vty = calls::returned_vector_type(&f);
+            }
+            let params = info.is_none() && vcall != Some(false);
+            if crate::lift_rv::resolve_rounding(&mut f) | crate::lift_rvv::drop_undefined_keeps(&mut f, params) {
+                opt::simplify(&mut f);
+                opt::dce(&mut f);
+            }
+        }
         for _ in 0..3 {
             if !opt::late_compares(&mut f) {
                 break;
@@ -334,13 +361,13 @@ pub(crate) fn analyze(
             }
         }
         // Stack analysis honesty: a stack pointer that is not "entry sp + constant"
-        // somewhere means slots below that point are not tracked.
-        let dyn_sp = f.hints.iter().any(|h| {
-            h.1 == sp_loc && {
-                let v = f.res_ro(h.0);
-                !matches!(f.op(v), Op::StackAddr(_))
-            }
-        });
+        // somewhere means slots below that point are not tracked. A RISC-V frame with
+        // vectors in it adds a multiple of the length of a vector register to that,
+        // which is as fixed.
+        let fixed = |v: V| {
+            matches!(f.op(v), Op::StackAddr(_)) || (arch == Arch::Riscv64 && opt::frame_address(&f, v).is_some())
+        };
+        let dyn_sp = f.hints.iter().any(|h| h.1 == sp_loc && !fixed(f.res_ro(h.0)));
         if dyn_sp {
             warnings.push(
                 "the stack pointer changes by a computed amount (alloca or an unmodelled instruction): stack variables are not tracked precisely".to_string(),

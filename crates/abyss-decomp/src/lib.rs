@@ -1,4 +1,5 @@
-//! abyss-decomp: disassembler and debug-info-guided decompiler for x86-64 and RV64GC.
+//! abyss-decomp: disassembler and debug-info-guided decompiler for x86-64 and RISC-V
+//! (RV64GC with the extensions of the RVA23 profiles).
 //!
 //! This crate is a pure library. It never reads files and never touches the report
 //! database: callers hand it the bytes of one function, whatever debug information they
@@ -20,6 +21,7 @@ mod cfg;
 mod cleanup;
 mod dbg;
 mod dis;
+mod half;
 #[cfg(test)]
 mod interp_tests;
 mod ir;
@@ -38,6 +40,7 @@ mod pipeline;
 mod print;
 pub mod rv;
 pub mod rvv;
+mod rvvty;
 pub mod rvx;
 mod ssa;
 mod stack;
@@ -50,7 +53,8 @@ pub use types::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Arch {
     X86_64,
-    /// RV64GC (IMAFDC + Zicsr + Zifencei), little endian.
+    /// RV64GC (IMAFDC + Zicsr + Zifencei) with what the RVA23 profiles add to it or
+    /// leave optional (see [`rv`]), little endian.
     Riscv64,
 }
 
@@ -123,6 +127,15 @@ pub trait Context {
     /// ends the caller's code at every call to it; [`can_return`] answers this from the
     /// function's own code. `None`: not known, which is treated as returning.
     fn returns_at(&self, _addr: u64) -> Option<bool> {
+        None
+    }
+
+    /// Whether the function that starts at `addr` takes arguments or returns its result
+    /// in vector registers. On RISC-V the symbol table says so (a function that does is
+    /// marked as using the variant of the calling convention); `Some(false)` is a
+    /// function known not to. `None`: not known, and the decompiler goes by what the
+    /// code reads and leaves in those registers.
+    fn vector_call_at(&self, _addr: u64) -> Option<bool> {
         None
     }
 }

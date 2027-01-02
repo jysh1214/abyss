@@ -109,6 +109,7 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 18004	0000000f	fence 0, 0
 18008	00000017	auipc zero, 0x0
 1800c	00000023	sb zero, 0x0(zero)
+18010	0000002f	amoadd.b zero, zero, (zero)
 18014	00000033	add zero, zero, zero
 18018	00000037	lui zero, 0x0
 1801c	0000003b	addw zero, zero, zero
@@ -130,6 +131,7 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 18090	0000100f	fence.i
 18098	00001023	sh zero, 0x0(zero)
 1809c	00001027	fsh ft0, 0x0(zero)
+180a0	0000102f	amoadd.h zero, zero, (zero)
 180a4	00001033	sll zero, zero, zero
 180ac	0000103b	sllw zero, zero, zero
 180b0	00001063	bne zero, zero, 0x180b0
@@ -196,12 +198,14 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 184a8	0005200f	cbo.inval (a0)
 184dc	00058013	addi zero, a1, 0x0
 184e0	0005801b	addiw zero, a1, 0x0
+18524	0005852f	amoadd.b a0, zero, (a1)
 18528	00058533	add a0, a1, zero
 1852c	0005853b	addw a0, a1, zero
 18530	00058553	fadd.s fa0, fa1, ft0, rne
 18548	00059013	slli zero, a1, 0x0
 1854c	0005901b	slliw zero, a1, 0x0
 18560	00059073	csrrw zero, 0x0, a1
+185ac	0005952f	amoadd.h a0, zero, (a1)
 185b0	00059533	sll a0, a1, zero
 185b4	0005953b	sllw a0, a1, zero
 185b8	00059553	fadd.s fa0, fa1, ft0, rtz
@@ -234,7 +238,7 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 18d44	0015e013	prefetch.r 0x0(a1)
 18e7c	0020200f	cbo.flush (zero)
 190d8	0025200f	cbo.flush (a0)
-195e4	00313063	<unknown>
+1963c	00314067	<unknown>
 19830	0035e013	prefetch.w 0x0(a1)
 19954	0040200f	cbo.zero (zero)
 19cc8	0045200f	cbo.zero (a0)
@@ -246,12 +250,14 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 1b5a4	00c59547	fmsub.s fa0, fa1, fa2, ft0, rtz
 1b5a8	00c5954b	fnmsub.s fa0, fa1, fa2, ft0, rtz
 1b5ac	00c5954f	fnmadd.s fa0, fa1, fa2, ft0, rtz
-1b664	00c5b03b	<unknown>
+1b720	00c5c207	<unknown>
 1b8c4	00d00073	wrs.nto
-1d338	01a5200f	<unknown>
+1d3f0	01a5c51b	<unknown>
 1d844	01d00073	wrs.sto
+1de2c	0200002f	amoadd.b.rl zero, zero, (zero)
 1de30	02000033	mul zero, zero, zero
 1de34	0200003b	mulw zero, zero, zero
+1de50	0200102f	amoadd.h.rl zero, zero, (zero)
 1de54	02001033	mulh zero, zero, zero
 1de70	0200202f	amoadd.w.rl zero, zero, (zero)
 1de74	02002033	mulhsu zero, zero, zero
@@ -265,9 +271,11 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 1df04	0200603b	remw zero, zero, zero
 1df20	02007033	remu zero, zero, zero
 1df24	0200703b	remuw zero, zero, zero
+1dfac	0205852f	amoadd.b.rl a0, zero, (a1)
 1dfb0	02058533	mul a0, a1, zero
 1dfb4	0205853b	mulw a0, a1, zero
 1dfb8	02058553	fadd.d fa0, fa1, ft0, rne
+1dfd4	0205952f	amoadd.h.rl a0, zero, (a1)
 1dfd8	02059533	mulh a0, a1, zero
 1dfe0	02059553	fadd.d fa0, fa1, ft0, rtz
 1dffc	0205a52f	amoadd.w.rl a0, zero, (a1)
@@ -285,7 +293,7 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 1e0d4	0205f53b	remuw a0, a1, zero
 1e2a0	0215e013	prefetch.r 0x20(a1)
 1e7b0	0235e013	prefetch.w 0x20(a1)
-1efc8	0275100f	<unknown>
+1f0fc	02800573	<unknown>
 1fa64	02c58543	fmadd.d fa0, fa1, fa2, ft0, rne
 1fa68	02c58547	fmsub.d fa0, fa1, fa2, ft0, rne
 1fa6c	02c5854b	fnmsub.d fa0, fa1, fa2, ft0, rne
@@ -294,71 +302,112 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 1faac	02c59547	fmsub.d fa0, fa1, fa2, ft0, rtz
 1fab0	02c5954b	fnmsub.d fa0, fa1, fa2, ft0, rtz
 1fab4	02c5954f	fnmadd.d fa0, fa1, fa2, ft0, rtz
-20b00	0345100f	<unknown>
+20c58	0350251b	<unknown>
+221cc	0400002f	amoadd.b.aq zero, zero, (zero)
+221f0	0400102f	amoadd.h.aq zero, zero, (zero)
 22210	0400202f	amoadd.w.aq zero, zero, (zero)
 22230	0400302f	amoadd.d.aq zero, zero, (zero)
+2234c	0405852f	amoadd.b.aq a0, zero, (a1)
+22358	04058553	fadd.h fa0, fa1, ft0, rne
+22374	0405952f	amoadd.h.aq a0, zero, (a1)
+22380	04059553	fadd.h fa0, fa1, ft0, rtz
 2239c	0405a52f	amoadd.w.aq a0, zero, (a1)
 223c4	0405b52f	amoadd.d.aq a0, zero, (a1)
-224e4	041042f3	<unknown>
-23aec	04b05513	<unknown>
-25100	05559553	<unknown>
+22628	0415d01b	<unknown>
+23dc0	04c5500f	<unknown>
+23e04	04c58543	fmadd.h fa0, fa1, fa2, ft0, rne
+23e08	04c58547	fmsub.h fa0, fa1, fa2, ft0, rne
+23e0c	04c5854b	fnmsub.h fa0, fa1, fa2, ft0, rne
+23e10	04c5854f	fnmadd.h fa0, fa1, fa2, ft0, rne
+23e48	04c59543	fmadd.h fa0, fa1, fa2, ft0, rtz
+23e4c	04c59547	fmsub.h fa0, fa1, fa2, ft0, rtz
+23e50	04c5954b	fnmsub.h fa0, fa1, fa2, ft0, rtz
+23e54	04c5954f	fnmadd.h fa0, fa1, fa2, ft0, rtz
+25674	0582c573	<unknown>
+2656c	0600002f	amoadd.b.aqrl zero, zero, (zero)
+26590	0600102f	amoadd.h.aqrl zero, zero, (zero)
 265b0	0600202f	amoadd.w.aqrl zero, zero, (zero)
 265d0	0600302f	amoadd.d.aqrl zero, zero, (zero)
+266ec	0605852f	amoadd.b.aqrl a0, zero, (a1)
+26714	0605952f	amoadd.h.aqrl a0, zero, (a1)
 2673c	0605a52f	amoadd.w.aqrl a0, zero, (a1)
 26764	0605b52f	amoadd.d.aqrl a0, zero, (a1)
-267b4	0605d513	<unknown>
-27db4	06a5c553	<unknown>
-293f4	0750651b	<unknown>
+26df8	0632c2f3	<unknown>
+28418	06d0528f	<unknown>
+29ae0	0785c51b	<unknown>
+2a90c	0800002f	amoswap.b zero, zero, (zero)
 2a914	0800003b	add.uw zero, zero, zero
+2a930	0800102f	amoswap.h zero, zero, (zero)
 2a944	0800151b	slli.uw a0, zero, 0x0
 2a950	0800202f	amoswap.w zero, zero, (zero)
 2a970	0800302f	amoswap.d zero, zero, (zero)
 2a998	0800403b	zext.h zero, zero
+2aa8c	0805852f	amoswap.b a0, zero, (a1)
 2aa94	0805853b	add.uw a0, a1, zero
 2aa98	08058553	fsub.s fa0, fa1, ft0, rne
-2aaa0	08059013	<unknown>
 2aaa4	0805901b	slli.uw zero, a1, 0x0
+2aab4	0805952f	amoswap.h a0, zero, (a1)
 2aac0	08059553	fsub.s fa0, fa1, ft0, rtz
 2aadc	0805a52f	amoswap.w a0, zero, (a1)
 2ab04	0805b52f	amoswap.d a0, zero, (a1)
 2ab3c	0805c53b	zext.h a0, a1
-2c334	08b5c01b	<unknown>
-2dc7c	0975c0f3	<unknown>
+2b21c	0835a01b	<unknown>
+2cb68	08f0251b	<unknown>
+2e4e4	09c0128f	<unknown>
+2ecac	0a00002f	amoswap.b.rl zero, zero, (zero)
+2ecd0	0a00102f	amoswap.h.rl zero, zero, (zero)
+2ecd4	0a001033	clmul zero, zero, zero
 2ecf0	0a00202f	amoswap.w.rl zero, zero, (zero)
+2ecf4	0a002033	clmulr zero, zero, zero
 2ed10	0a00302f	amoswap.d.rl zero, zero, (zero)
+2ed14	0a003033	clmulh zero, zero, zero
 2ed34	0a004033	min zero, zero, zero
 2ed60	0a005033	minu zero, zero, zero
 2ed80	0a006033	max zero, zero, zero
 2eda0	0a007033	maxu zero, zero, zero
+2ee2c	0a05852f	amoswap.b.rl a0, zero, (a1)
 2ee38	0a058553	fsub.d fa0, fa1, ft0, rne
+2ee54	0a05952f	amoswap.h.rl a0, zero, (a1)
+2ee58	0a059533	clmul a0, a1, zero
 2ee60	0a059553	fsub.d fa0, fa1, ft0, rtz
 2ee7c	0a05a52f	amoswap.w.rl a0, zero, (a1)
+2ee80	0a05a533	clmulr a0, a1, zero
 2eea4	0a05b52f	amoswap.d.rl a0, zero, (a1)
+2eea8	0a05b533	clmulh a0, a1, zero
 2eed8	0a05c533	min a0, a1, zero
 2ef00	0a05d533	minu a0, a1, zero
 2ef28	0a05e533	max a0, a1, zero
 2ef50	0a05f533	maxu a0, a1, zero
-2f564	0a35428f	<unknown>
-30ee8	0af0100f	<unknown>
-3285c	0bb5f51b	<unknown>
+2fe74	0a75628f	<unknown>
+3189c	0b35f51b	<unknown>
+3304c	0c00002f	amoswap.b.aq zero, zero, (zero)
+33070	0c00102f	amoswap.h.aq zero, zero, (zero)
 33090	0c00202f	amoswap.w.aq zero, zero, (zero)
 330b0	0c00302f	amoswap.d.aq zero, zero, (zero)
+331b0	0c05700f	<unknown>
+331cc	0c05852f	amoswap.b.aq a0, zero, (a1)
+331d8	0c058553	fsub.h fa0, fa1, ft0, rne
+331f4	0c05952f	amoswap.h.aq a0, zero, (a1)
+33200	0c059553	fsub.h fa0, fa1, ft0, rtz
 3321c	0c05a52f	amoswap.w.aq a0, zero, (a1)
 33244	0c05b52f	amoswap.d.aq a0, zero, (a1)
-33f1c	0c60300f	<unknown>
-3552c	0d02c0f3	<unknown>
-36c0c	0dc00073	<unknown>
+34998	0cb0751b	<unknown>
+36218	0d65f01b	<unknown>
+373ec	0e00002f	amoswap.b.aqrl zero, zero, (zero)
+37410	0e00102f	amoswap.h.aqrl zero, zero, (zero)
 37430	0e00202f	amoswap.w.aqrl zero, zero, (zero)
 37450	0e00302f	amoswap.d.aqrl zero, zero, (zero)
 374a0	0e005033	czero.eqz zero, zero, zero
 374e0	0e007033	czero.nez zero, zero, zero
+3756c	0e05852f	amoswap.b.aqrl a0, zero, (a1)
+37594	0e05952f	amoswap.h.aqrl a0, zero, (a1)
 375bc	0e05a52f	amoswap.w.aqrl a0, zero, (a1)
 375e4	0e05b52f	amoswap.d.aqrl a0, zero, (a1)
 37640	0e05d533	czero.eqz a0, a1, zero
 37690	0e05f533	czero.nez a0, a1, zero
-38240	0e55f01b	<unknown>
-39884	0f005513	<unknown>
-3af4c	0fb5c553	<unknown>
+379f4	0e25528f	<unknown>
+39084	0ec5a01b	<unknown>
+3a710	0f759553	<unknown>
 3b7d0	1000202f	lr.w zero, (zero)
 3b7f0	1000302f	lr.d zero, (zero)
 3b918	10058553	fmul.s fa0, fa1, ft0, rne
@@ -366,10 +415,10 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 3b95c	1005a52f	lr.w a0, (a1)
 3b984	1005b52f	lr.d a0, (a1)
 3bc48	10200073	sret
+3bdb0	10258073	<unknown>
 3c3b0	10500073	wfi
-3c5b0	1055d513	<unknown>
-3dd60	1105d553	<unknown>
-3f5ac	11d0451b	<unknown>
+3d4d8	10c5c53b	<unknown>
+3ecf8	1185c2f3	<unknown>
 3fb38	12000073	sfence.vma zero, zero
 3fb70	1200202f	lr.w.rl zero, (zero)
 3fb90	1200302f	lr.d.rl zero, (zero)
@@ -378,55 +427,64 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 3fce0	12059553	fmul.d fa0, fa1, ft0, rtz
 3fcfc	1205a52f	lr.w.rl a0, (a1)
 3fd24	1205b52f	lr.d.rl a0, (a1)
-40ccc	1270c2f3	<unknown>
-4255c	1330028f	<unknown>
-43df4	13f5600f	<unknown>
+4049c	1235c073	<unknown>
+41c54	12e5100f	<unknown>
+43554	13b0300f	<unknown>
 43f34	1400202f	lr.w.aq zero, (zero)
 43f54	1400302f	lr.d.aq zero, (zero)
+4407c	14058553	fmul.h fa0, fa1, ft0, rne
+440a4	14059553	fmul.h fa0, fa1, ft0, rtz
 440c0	1405a52f	lr.w.aq a0, (a1)
 440e8	1405b52f	lr.d.aq a0, (a1)
-4538c	1485f01b	<unknown>
-46964	15304573	<unknown>
-47fd4	15e59513	<unknown>
+44c44	1455200f	<unknown>
+463f4	1505300f	<unknown>
+47c4c	15c5c573	<unknown>
+4829c	16000073	sinval.vma zero, zero
 482d4	1600202f	lr.w.aqrl zero, (zero)
 482f4	1600302f	lr.d.aqrl zero, (zero)
+48404	16058073	sinval.vma a1, zero
 48460	1605a52f	lr.w.aqrl a0, (a1)
 48488	1605b52f	lr.d.aqrl a0, (a1)
-49544	1675f553	<unknown>
-4ab14	1720528f	<unknown>
-4c184	17d59553	<unknown>
+49248	1665328f	<unknown>
+4a8bc	1710100f	<unknown>
+4bfc0	17c5b51b	<unknown>
+4c63c	18000073	sfence.w.inval
 4c674	1800202f	sc.w zero, zero, (zero)
 4c694	1800302f	sc.d zero, zero, (zero)
 4c7bc	18058553	fdiv.s fa0, fa1, ft0, rne
 4c7e4	18059553	fdiv.s fa0, fa1, ft0, rtz
 4c800	1805a52f	sc.w a0, zero, (a1)
 4c828	1805b52f	sc.d a0, zero, (a1)
-4d80c	18758073	<unknown>
-4f054	19301513	<unknown>
-50884	19f0c073	<unknown>
+4c8e8	18100073	sfence.inval.ir
+4d654	1865a51b	<unknown>
+4ee88	1920351b	<unknown>
+506a8	19e2c573	<unknown>
 50a14	1a00202f	sc.w.rl zero, zero, (zero)
 50a34	1a00302f	sc.d.rl zero, zero, (zero)
 50b5c	1a058553	fdiv.d fa0, fa1, ft0, rne
 50b84	1a059553	fdiv.d fa0, fa1, ft0, rtz
 50ba0	1a05a52f	sc.w.rl a0, zero, (a1)
 50bc8	1a05b52f	sc.d.rl a0, zero, (a1)
-51f60	1a95128f	<unknown>
-53780	1b45d51b	<unknown>
+51d84	1a85500f	<unknown>
+535cc	1b40000f	<unknown>
 54db4	1c00202f	sc.w.aq zero, zero, (zero)
 54dd4	1c00302f	sc.d.aq zero, zero, (zero)
+54df4	1c00402f	<unknown>
+54efc	1c058553	fdiv.h fa0, fa1, ft0, rne
+54f24	1c059553	fdiv.h fa0, fa1, ft0, rtz
 54f40	1c05a52f	sc.w.aq a0, zero, (a1)
 54f68	1c05b52f	sc.d.aq a0, zero, (a1)
-54f70	1c05b53b	<unknown>
-56518	1ca5528f	<unknown>
-57b20	1d45d51b	<unknown>
+564e0	1ca2c0f3	<unknown>
+57cf4	1d55c2f3	<unknown>
 59154	1e00202f	sc.w.aqrl zero, zero, (zero)
 59174	1e00302f	sc.d.aqrl zero, zero, (zero)
-591b4	1e00451b	<unknown>
 592e0	1e05a52f	sc.w.aqrl a0, zero, (a1)
 59308	1e05b52f	sc.d.aqrl a0, zero, (a1)
-5a74c	1e95c073	<unknown>
-5bd50	1f40328f	<unknown>
-5d3b8	1ff5628f	<unknown>
+594a4	1e15200f	<unknown>
+5aa80	1eb2c573	<unknown>
+5c078	1f55b51b	<unknown>
+5d4b0	2000002f	amoxor.b zero, zero, (zero)
+5d4d4	2000102f	amoxor.h zero, zero, (zero)
 5d4f4	2000202f	amoxor.w zero, zero, (zero)
 5d4f8	20002033	sh1add zero, zero, zero
 5d4fc	2000203b	sh1add.uw zero, zero, zero
@@ -435,7 +493,9 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 5d53c	2000403b	sh2add.uw zero, zero, zero
 5d584	20006033	sh3add zero, zero, zero
 5d588	2000603b	sh3add.uw zero, zero, zero
+5d630	2005852f	amoxor.b a0, zero, (a1)
 5d63c	20058553	fsgnj.s fa0, fa1, ft0
+5d658	2005952f	amoxor.h a0, zero, (a1)
 5d664	20059553	fsgnjn.s fa0, fa1, ft0
 5d680	2005a52f	amoxor.w a0, zero, (a1)
 5d684	2005a533	sh1add a0, a1, zero
@@ -446,15 +506,21 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 5d6e0	2005c53b	sh2add.uw a0, a1, zero
 5d72c	2005e533	sh3add a0, a1, zero
 5d730	2005e53b	sh3add.uw a0, a1, zero
+5d74c	2005f51b	<unknown>
 5d888	20158553	fsgnj.s fa0, fa1, ft1
 5d8a4	20159553	fsgnjn.s fa0, fa1, ft1
 5d8c0	2015a553	fsgnjx.s fa0, fa1, ft1
-5eb28	2095e01b	<unknown>
-602e4	2150300f	<unknown>
+5eee0	20b5c0f3	<unknown>
+606b8	2170151b	<unknown>
+61850	2200002f	amoxor.b.rl zero, zero, (zero)
+6185c	22000073	hfence.vvma zero, zero
+61874	2200102f	amoxor.h.rl zero, zero, (zero)
 61894	2200202f	amoxor.w.rl zero, zero, (zero)
 618b4	2200302f	amoxor.d.rl zero, zero, (zero)
+619c4	22058073	hfence.vvma a1, zero
+619d0	2205852f	amoxor.b.rl a0, zero, (a1)
 619dc	22058553	fsgnj.d fa0, fa1, ft0
-619f0	22059513	<unknown>
+619f8	2205952f	amoxor.h.rl a0, zero, (a1)
 61a04	22059553	fsgnjn.d fa0, fa1, ft0
 61a20	2205a52f	amoxor.w.rl a0, zero, (a1)
 61a2c	2205a553	fsgnjx.d fa0, fa1, ft0
@@ -462,84 +528,150 @@ f00a	a006	c.fsdsp ft1, 0x0(sp)
 61c28	22158553	fsgnj.d fa0, fa1, ft1
 61c44	22159553	fsgnjn.d fa0, fa1, ft1
 61c60	2215a553	fsgnjx.d fa0, fa1, ft1
-63074	22a5b553	<unknown>
-647b8	2355b51b	<unknown>
+61dec	2220700f	<unknown>
+63574	22c5c02f	<unknown>
+64d1c	2385400f	<unknown>
+65bf0	2400002f	amoxor.b.aq zero, zero, (zero)
+65c14	2400102f	amoxor.h.aq zero, zero, (zero)
 65c34	2400202f	amoxor.w.aq zero, zero, (zero)
 65c54	2400302f	amoxor.d.aq zero, zero, (zero)
+65d70	2405852f	amoxor.b.aq a0, zero, (a1)
+65d7c	24058553	fsgnj.h fa0, fa1, ft0
+65d98	2405952f	amoxor.h.aq a0, zero, (a1)
+65da4	24059553	fsgnjn.h fa0, fa1, ft0
 65dc0	2405a52f	amoxor.w.aq a0, zero, (a1)
+65dcc	2405a553	fsgnjx.h fa0, fa1, ft0
 65de8	2405b52f	amoxor.d.aq a0, zero, (a1)
-65ec4	24101513	<unknown>
-67498	24b00073	<unknown>
-68a8c	2550751b	<unknown>
+65fc8	24158553	fsgnj.h fa0, fa1, ft1
+65fe4	24159553	fsgnjn.h fa0, fa1, ft1
+66000	2415a553	fsgnjx.h fa0, fa1, ft1
+66474	2432c073	<unknown>
+67b98	24d5b51b	<unknown>
+692cc	2595700f	<unknown>
+69f90	2600002f	amoxor.b.aqrl zero, zero, (zero)
+69f9c	26000073	hinval.vvma zero, zero
+69fb4	2600102f	amoxor.h.aqrl zero, zero, (zero)
 69fd4	2600202f	amoxor.w.aqrl zero, zero, (zero)
 69ff4	2600302f	amoxor.d.aqrl zero, zero, (zero)
-6a0e0	2605428f	<unknown>
+6a104	26058073	hinval.vvma a1, zero
+6a110	2605852f	amoxor.b.aqrl a0, zero, (a1)
+6a138	2605952f	amoxor.h.aqrl a0, zero, (a1)
 6a160	2605a52f	amoxor.w.aqrl a0, zero, (a1)
 6a188	2605b52f	amoxor.d.aqrl a0, zero, (a1)
-6b6b0	26a0500f	<unknown>
-6cc88	2745528f	<unknown>
-6e338	2800003b	<unknown>
+6a9d4	2640402f	<unknown>
+6c020	26e042f3	<unknown>
+6d728	2795e01b	<unknown>
+6e330	2800002f	amocas.b zero, zero, (zero)
+6e354	2800102f	amocas.h zero, zero, (zero)
 6e358	28001033	bset zero, zero, zero
 6e364	28001513	bseti a0, zero, 0x0
+6e374	2800202f	amocas.w zero, zero, (zero)
+6e394	2800302f	amocas.d zero, zero, (zero)
+6e3b4	2800402f	amocas.q zero, zero, (zero)
+6e4b0	2805852f	amocas.b a0, zero, (a1)
 6e4bc	28058553	fmin.s fa0, fa1, ft0
 6e4c4	28059013	bseti zero, a1, 0x0
+6e4d8	2805952f	amocas.h a0, zero, (a1)
 6e4dc	28059533	bset a0, a1, zero
 6e4e4	28059553	fmax.s fa0, fa1, ft0
+6e500	2805a52f	amocas.w a0, zero, (a1)
 6e50c	2805a553	fminm.s fa0, fa1, ft0
+6e528	2805b52f	amocas.d a0, zero, (a1)
 6e534	2805b553	fmaxm.s fa0, fa1, ft0
+6e558	2805c52f	amocas.q a0, zero, (a1)
 6e708	28158553	fmin.s fa0, fa1, ft1
 6e724	28159553	fmax.s fa0, fa1, ft1
 6e740	2815a553	fminm.s fa0, fa1, ft1
 6e75c	2815b553	fmaxm.s fa0, fa1, ft1
+6ee50	2845628f	<unknown>
 6f470	28705513	orc.b a0, zero
 6f598	2875d013	orc.b zero, a1
-6fa4c	28a04573	<unknown>
-7127c	2955a51b	<unknown>
+70708	28f5d51b	<unknown>
+71f94	29c0751b	<unknown>
+726d0	2a00002f	amocas.b.rl zero, zero, (zero)
+726f4	2a00102f	amocas.h.rl zero, zero, (zero)
+72714	2a00202f	amocas.w.rl zero, zero, (zero)
+72734	2a00302f	amocas.d.rl zero, zero, (zero)
+72754	2a00402f	amocas.q.rl zero, zero, (zero)
+72850	2a05852f	amocas.b.rl a0, zero, (a1)
 7285c	2a058553	fmin.d fa0, fa1, ft0
+72878	2a05952f	amocas.h.rl a0, zero, (a1)
 72884	2a059553	fmax.d fa0, fa1, ft0
+728a0	2a05a52f	amocas.w.rl a0, zero, (a1)
 728ac	2a05a553	fminm.d fa0, fa1, ft0
+728c8	2a05b52f	amocas.d.rl a0, zero, (a1)
 728d4	2a05b553	fmaxm.d fa0, fa1, ft0
-72a7c	2a15500f	<unknown>
+728f8	2a05c52f	amocas.q.rl a0, zero, (a1)
 72aa8	2a158553	fmin.d fa0, fa1, ft1
 72ac4	2a159553	fmax.d fa0, fa1, ft1
 72ae0	2a15a553	fminm.d fa0, fa1, ft1
 72afc	2a15b553	fmaxm.d fa0, fa1, ft1
-741dc	2ac0351b	<unknown>
-75a00	2b75a01b	<unknown>
-7717c	2c300033	<unknown>
-786d0	2cc5903b	<unknown>
-79d08	2d70c0f3	<unknown>
-7b330	2e20328f	<unknown>
-7c8d0	2ec0100f	<unknown>
-7dea4	2f60751b	<unknown>
-7f4dc	3010528f	<unknown>
+7374c	2a65d513	<unknown>
+74fc0	2b25228f	<unknown>
+76874	2bf0000f	<unknown>
+76a70	2c00002f	amocas.b.aq zero, zero, (zero)
+76a94	2c00102f	amocas.h.aq zero, zero, (zero)
+76ab4	2c00202f	amocas.w.aq zero, zero, (zero)
+76ad4	2c00302f	amocas.d.aq zero, zero, (zero)
+76af4	2c00402f	amocas.q.aq zero, zero, (zero)
+76bf0	2c05852f	amocas.b.aq a0, zero, (a1)
+76bfc	2c058553	fmin.h fa0, fa1, ft0
+76c18	2c05952f	amocas.h.aq a0, zero, (a1)
+76c24	2c059553	fmax.h fa0, fa1, ft0
+76c40	2c05a52f	amocas.w.aq a0, zero, (a1)
+76c4c	2c05a553	fminm.h fa0, fa1, ft0
+76c68	2c05b52f	amocas.d.aq a0, zero, (a1)
+76c74	2c05b553	fmaxm.h fa0, fa1, ft0
+76c98	2c05c52f	amocas.q.aq a0, zero, (a1)
+76e48	2c158553	fmin.h fa0, fa1, ft1
+76e64	2c159553	fmax.h fa0, fa1, ft1
+76e80	2c15a553	fminm.h fa0, fa1, ft1
+76e9c	2c15b553	fmaxm.h fa0, fa1, ft1
+77f7c	2c904073	<unknown>
+79728	2d40c573	<unknown>
+7ae10	2e00002f	amocas.b.aqrl zero, zero, (zero)
+7ae34	2e00102f	amocas.h.aqrl zero, zero, (zero)
+7ae54	2e00202f	amocas.w.aqrl zero, zero, (zero)
+7ae74	2e00302f	amocas.d.aqrl zero, zero, (zero)
+7ae94	2e00402f	amocas.q.aqrl zero, zero, (zero)
+7aecc	2e00528f	<unknown>
+7af90	2e05852f	amocas.b.aqrl a0, zero, (a1)
+7afb8	2e05952f	amocas.h.aqrl a0, zero, (a1)
+7afe0	2e05a52f	amocas.w.aqrl a0, zero, (a1)
+7b008	2e05b52f	amocas.d.aqrl a0, zero, (a1)
+7b038	2e05c52f	amocas.q.aqrl a0, zero, (a1)
+7c4e0	2ea0151b	<unknown>
+7daf4	2f45300f	<unknown>
+7f1a0	2ff5f51b	<unknown>
 7f66c	30200073	mret
-80a74	30b01513	<unknown>
-820ac	3155700f	<unknown>
-83710	3205a01b	<unknown>
-84c98	32a0700f	<unknown>
-862ec	3345c573	<unknown>
-87978	34004033	<unknown>
-88ea0	3495528f	<unknown>
-8a48c	3535c51b	<unknown>
-8bb20	35f0628f	<unknown>
-8d040	3685428f	<unknown>
-8e628	3725c0f3	<unknown>
-8fcbc	37e0551b	<unknown>
-911e0	3875328f	<unknown>
-9285c	39201513	<unknown>
-93ed0	39d5328f	<unknown>
-95414	3a65b553	<unknown>
-96a80	3b10700f	<unknown>
-98104	3bc5b553	<unknown>
-99664	3c60402f	<unknown>
-9ac18	3d00628f	<unknown>
-9c29c	3db5b01b	<unknown>
-9d814	3e50700f	<unknown>
-9edb4	3ef0551b	<unknown>
-a0434	3fa5a51b	<unknown>
+806d8	3090500f	<unknown>
+81d2c	3135b553	<unknown>
+833c8	31f0500f	<unknown>
+848ec	3285200f	<unknown>
+85f68	33300573	<unknown>
+875dc	33e5200f	<unknown>
+88b10	3475a553	<unknown>
+8a184	3520600f	<unknown>
+8b800	35d5a553	<unknown>
+8cd54	3670000f	<unknown>
+8e320	37105513	<unknown>
+8f998	37c5a01b	<unknown>
+90f08	38603033	<unknown>
+92534	3905300f	<unknown>
+93be0	39b5f51b	<unknown>
+95128	3a55228f	<unknown>
+96768	3af5b51b	<unknown>
+97e04	3bb04573	<unknown>
+99390	3c50003b	<unknown>
+9a99c	3cf0028f	<unknown>
+9c018	3da5128f	<unknown>
+9d5bc	3e40700f	<unknown>
+9eb3c	3ee0000f	<unknown>
+a01b8	3f95028f	<unknown>
+a0eb0	4000002f	amoor.b zero, zero, (zero)
 a0eb4	40000033	sub zero, zero, zero
 a0eb8	4000003b	subw zero, zero, zero
+a0ed4	4000102f	amoor.h zero, zero, (zero)
 a0ef4	4000202f	amoor.w zero, zero, (zero)
 a0f14	4000302f	amoor.d zero, zero, (zero)
 a0f38	40004033	xnor zero, zero, zero
@@ -549,8 +681,10 @@ a0f70	40005513	srai a0, zero, 0x0
 a0f74	4000551b	sraiw a0, zero, 0x0
 a0f84	40006033	orn zero, zero, zero
 a0fa4	40007033	andn zero, zero, zero
+a1030	4005852f	amoor.b a0, zero, (a1)
 a1034	40058533	sub a0, a1, zero
 a1038	4005853b	subw a0, a1, zero
+a1058	4005952f	amoor.h a0, zero, (a1)
 a1080	4005a52f	amoor.w a0, zero, (a1)
 a10a8	4005b52f	amoor.d a0, zero, (a1)
 a10dc	4005c533	xnor a0, a1, zero
@@ -565,16 +699,23 @@ a12a4	40159553	fcvt.s.d fa0, fa1, rtz
 a14e0	40258553	fcvt.s.h fa0, fa1
 a14fc	40259553	fcvt.s.h fa0, fa1, rtz
 a1518	4025a553	fcvt.s.h fa0, fa1, rdn
+a19a0	4045028f	<unknown>
 a19f0	40458553	fround.s fa0, fa1, rne
 a1a0c	40459553	fround.s fa0, fa1, rtz
-a1c1c	4055500f	<unknown>
 a1c48	40558553	froundnx.s fa0, fa1, rne
 a1c64	40559553	froundnx.s fa0, fa1, rtz
-a34fc	4110251b	<unknown>
-a4d2c	41d2c2f3	<unknown>
+a1ea0	40658553	fcvt.s.bf16 fa0, fa1
+a1ebc	40659553	fcvt.s.bf16 fa0, fa1, rtz
+a1ed8	4065a553	fcvt.s.bf16 fa0, fa1, rdn
+a32f8	4100200f	<unknown>
+a4b2c	41c2c073	<unknown>
+a5250	4200002f	amoor.b.rl zero, zero, (zero)
+a5274	4200102f	amoor.h.rl zero, zero, (zero)
 a5294	4200202f	amoor.w.rl zero, zero, (zero)
 a52b4	4200302f	amoor.d.rl zero, zero, (zero)
+a53d0	4205852f	amoor.b.rl a0, zero, (a1)
 a53dc	42058553	fcvt.d.s fa0, fa1
+a53f8	4205952f	amoor.h.rl a0, zero, (a1)
 a5404	42059553	fcvt.d.s fa0, fa1, rtz
 a5420	4205a52f	amoor.w.rl a0, zero, (a1)
 a542c	4205a553	fcvt.d.s fa0, fa1, rdn
@@ -586,88 +727,125 @@ a5d90	42458553	fround.d fa0, fa1, rne
 a5dac	42459553	fround.d fa0, fa1, rtz
 a5fe8	42558553	froundnx.d fa0, fa1, rne
 a6004	42559553	froundnx.d fa0, fa1, rtz
-a6410	4275528f	<unknown>
-a7b54	4325500f	<unknown>
-a92c8	43e2c573	<unknown>
+a6290	4265b51b	<unknown>
+a79f4	4315c2f3	<unknown>
+a9140	43d5951b	<unknown>
+a95f0	4400002f	amoor.b.aq zero, zero, (zero)
+a9614	4400102f	amoor.h.aq zero, zero, (zero)
 a9634	4400202f	amoor.w.aq zero, zero, (zero)
 a9654	4400302f	amoor.d.aq zero, zero, (zero)
+a9770	4405852f	amoor.b.aq a0, zero, (a1)
 a977c	44058553	fcvt.h.s fa0, fa1, rne
+a9798	4405952f	amoor.h.aq a0, zero, (a1)
 a97a4	44059553	fcvt.h.s fa0, fa1, rtz
 a97c0	4405a52f	amoor.w.aq a0, zero, (a1)
 a97e8	4405b52f	amoor.d.aq a0, zero, (a1)
 a99c8	44158553	fcvt.h.d fa0, fa1, rne
 a99e4	44159553	fcvt.h.d fa0, fa1, rtz
-aa8cc	44801513	<unknown>
-abebc	4522c073	<unknown>
-ad544	45d5c573	<unknown>
+aa130	44458553	fround.h fa0, fa1, rne
+aa14c	44459553	fround.h fa0, fa1, rtz
+aa388	44558553	froundnx.h fa0, fa1, rne
+aa3a4	44559553	froundnx.h fa0, fa1, rtz
+aa7ec	44759513	<unknown>
+aa9d0	44858553	fcvt.bf16.s fa0, fa1, rne
+aa9ec	44859553	fcvt.bf16.s fa0, fa1, rtz
+abec8	4522c573	<unknown>
+ad554	45d5d513	<unknown>
+ad990	4600002f	amoor.b.aqrl zero, zero, (zero)
+ad9b4	4600102f	amoor.h.aqrl zero, zero, (zero)
 ad9d4	4600202f	amoor.w.aqrl zero, zero, (zero)
 ad9f4	4600302f	amoor.d.aqrl zero, zero, (zero)
+adb10	4605852f	amoor.b.aqrl a0, zero, (a1)
+adb38	4605952f	amoor.h.aqrl a0, zero, (a1)
 adb60	4605a52f	amoor.w.aqrl a0, zero, (a1)
 adb88	4605b52f	amoor.d.aqrl a0, zero, (a1)
-aeae0	4670628f	<unknown>
-b00bc	47158073	<unknown>
-b1770	47d0200f	<unknown>
+aeb3c	4675300f	<unknown>
+b015c	4715d553	<unknown>
+b17fc	47d0c2f3	<unknown>
 b1d58	48001033	bclr zero, zero, zero
 b1d64	48001513	bclri a0, zero, 0x0
+b1d74	4800202f	ssamoswap.w zero, zero, (zero)
+b1d94	4800302f	ssamoswap.d zero, zero, (zero)
 b1de4	48005033	bext zero, zero, zero
 b1df0	48005513	bexti a0, zero, 0x0
 b1ec4	48059013	bclri zero, a1, 0x0
 b1edc	48059533	bclr a0, a1, zero
+b1f00	4805a52f	ssamoswap.w a0, zero, (a1)
+b1f28	4805b52f	ssamoswap.d a0, zero, (a1)
 b1f6c	4805d013	bexti zero, a1, 0x0
 b1f84	4805d533	bext a0, a1, zero
-b2df8	48700073	<unknown>
-b45fc	4922c073	<unknown>
-b5e1c	49e59553	<unknown>
-b74a4	4a858073	<unknown>
-b8cc0	4b35f51b	<unknown>
-ba4dc	4c00303b	<unknown>
-bba0c	4c95300f	<unknown>
-bcfec	4d35b553	<unknown>
-be688	4df0500f	<unknown>
-bfbac	4e85200f	<unknown>
-c1184	4f25b01b	<unknown>
-c2828	4fe0451b	<unknown>
-c3d4c	5075100f	<unknown>
-c53c0	51200073	<unknown>
-c6a3c	51d5100f	<unknown>
-c7f68	5265a01b	<unknown>
-c95e0	53105513	<unknown>
-cac58	53c5a01b	<unknown>
-cc3b8	5450428f	<unknown>
-cda1c	54e2c073	<unknown>
-cf1fc	5585e51b	<unknown>
-d07e8	5630702f	<unknown>
-d1d40	56c5c543	<unknown>
-d338c	5775d553	<unknown>
+b2ed8	4875228f	<unknown>
+b472c	4925f553	<unknown>
+b5f60	49f0628f	<unknown>
+b6114	4a00202f	ssamoswap.w.rl zero, zero, (zero)
+b6134	4a00302f	ssamoswap.d.rl zero, zero, (zero)
+b62a0	4a05a52f	ssamoswap.w.rl a0, zero, (a1)
+b62c8	4a05b52f	ssamoswap.d.rl a0, zero, (a1)
+b764c	4a92c2f3	<unknown>
+b8e58	4b45c0f3	<unknown>
+ba4b4	4c00202f	ssamoswap.w.aq zero, zero, (zero)
+ba4d4	4c00302f	ssamoswap.d.aq zero, zero, (zero)
+ba63c	4c05a51b	<unknown>
+ba640	4c05a52f	ssamoswap.w.aq a0, zero, (a1)
+ba668	4c05b52f	ssamoswap.d.aq a0, zero, (a1)
+bbbfc	4ca5200f	<unknown>
+bd294	4d50228f	<unknown>
+be854	4e00202f	ssamoswap.w.aqrl zero, zero, (zero)
+be874	4e00302f	ssamoswap.d.aqrl zero, zero, (zero)
+be904	4e007033	<unknown>
+be9e0	4e05a52f	ssamoswap.w.aqrl a0, zero, (a1)
+bea08	4e05b52f	ssamoswap.d.aqrl a0, zero, (a1)
+bfebc	4ea0000f	<unknown>
+c14ac	4f40728f	<unknown>
+c2b38	4ff5c01b	<unknown>
+c407c	5090100f	<unknown>
+c56b4	5135600f	<unknown>
+c6d6c	51f0100f	<unknown>
+c8298	5280628f	<unknown>
+c98f4	5325c51b	<unknown>
+caf88	53e0628f	<unknown>
+cc6e4	54605033	<unknown>
+cddc4	5500528f	<unknown>
+cf5a0	55a5c01b	<unknown>
+d0b10	5645628f	<unknown>
+d20b0	56e0651b	<unknown>
+d3738	5795b51b	<unknown>
 d451c	58058553	fsqrt.s fa0, fa1, rne
 d4544	58059553	fsqrt.s fa0, fa1, rtz
-d49a8	5825728f	<unknown>
-d5f54	58c2c2f3	<unknown>
-d75e8	5970500f	<unknown>
+d4d0c	5835d553	<unknown>
+d62dc	58d58073	<unknown>
+d7990	5990200f	<unknown>
 d88bc	5a058553	fsqrt.d fa0, fa1, rne
 d88e4	5a059553	fsqrt.d fa0, fa1, rtz
-d8c38	5a20251b	<unknown>
-da1d4	5ac0028f	<unknown>
-db814	5b65500f	<unknown>
-dce5c	5c15100f	<unknown>
-de3f4	5cb0551b	<unknown>
-df9b4	5d55400f	<unknown>
-e1010	5e059513	<unknown>
-e2594	5ea0528f	<unknown>
-e3b54	5f45300f	<unknown>
-e5200	5ff5f51b	<unknown>
+d8f7c	5a3130b3	<unknown>
+da540	5ac5f52f	<unknown>
+dbbd0	5b82c0f3	<unknown>
+dcc5c	5c058553	fsqrt.h fa0, fa1, rne
+dcc84	5c059553	fsqrt.h fa0, fa1, rtz
+dd204	5c30103b	<unknown>
+de784	5cc5a52f	<unknown>
+dfe0c	5d75a51b	<unknown>
+e1430	5e20c0f3	<unknown>
+e29c8	5ec0551b	<unknown>
+e3f9c	5f659553	<unknown>
+e5210	6000002f	amoand.b zero, zero, (zero)
+e5234	6000102f	amoand.h zero, zero, (zero)
 e5238	60001033	rol zero, zero, zero
 e523c	6000103b	rolw zero, zero, zero
 e5244	60001513	clz a0, zero
 e5248	6000151b	clzw a0, zero
 e5254	6000202f	amoand.w zero, zero, (zero)
 e5274	6000302f	amoand.d zero, zero, (zero)
+e52a0	60004073	hlv.b zero, (zero)
+e52a4	600040f3	hlv.b ra, (zero)
 e52c4	60005033	ror zero, zero, zero
 e52c8	6000503b	rorw zero, zero, zero
 e52d0	60005513	rori a0, zero, 0x0
 e52d4	6000551b	roriw a0, zero, 0x0
+e5390	6005852f	amoand.b a0, zero, (a1)
 e53a4	60059013	clz zero, a1
 e53a8	6005901b	clzw zero, a1
+e53b8	6005952f	amoand.h a0, zero, (a1)
 e53bc	60059533	rol a0, a1, zero
 e53c0	6005953b	rolw a0, a1, zero
 e53e0	6005a52f	amoand.w a0, zero, (a1)
@@ -678,115 +856,167 @@ e5464	6005d533	ror a0, a1, zero
 e5468	6005d53b	rorw a0, a1, zero
 e54e4	60101513	ctz a0, zero
 e54e8	6010151b	ctzw a0, zero
+e551c	60104073	hlv.bu zero, (zero)
+e5520	601040f3	hlv.bu ra, (zero)
 e55f0	60159013	ctz zero, a1
 e55f4	6015901b	ctzw zero, a1
 e56f4	60201513	cpop a0, zero
 e56f8	6020151b	cpopw a0, zero
+e57b4	60207033	<unknown>
 e5848	60259013	cpop zero, a1
 e584c	6025901b	cpopw zero, a1
 e5c04	60401513	sext.b a0, zero
 e5d58	60459013	sext.b zero, a1
 e5e5c	60501513	sext.h a0, zero
 e5fb0	60559013	sext.h zero, a1
-e6a30	60a5b51b	<unknown>
-e82a4	6160751b	<unknown>
+e7060	60d0128f	<unknown>
+e8898	6190c0f3	<unknown>
+e95b0	6200002f	amoand.b.rl zero, zero, (zero)
+e95bc	62000073	hfence.gvma zero, zero
+e95d4	6200102f	amoand.h.rl zero, zero, (zero)
 e95f4	6200202f	amoand.w.rl zero, zero, (zero)
 e9614	6200302f	amoand.d.rl zero, zero, (zero)
+e9640	62004073	hsv.b zero, (zero)
+e96bc	6200c073	hsv.b zero, (ra)
+e9724	62058073	hfence.gvma a1, zero
+e9730	6205852f	amoand.b.rl a0, zero, (a1)
+e9758	6205952f	amoand.h.rl a0, zero, (a1)
 e9780	6205a52f	amoand.w.rl a0, zero, (a1)
 e97a8	6205b52f	amoand.d.rl a0, zero, (a1)
-e9a68	6220003b	<unknown>
-eb0e0	62c042f3	<unknown>
-ec830	6370700f	<unknown>
+ea080	6240c0f3	<unknown>
+eb930	62f5a553	<unknown>
+ed25c	63c5400f	<unknown>
+ed950	6400002f	amoand.b.aq zero, zero, (zero)
+ed974	6400102f	amoand.h.aq zero, zero, (zero)
 ed994	6400202f	amoand.w.aq zero, zero, (zero)
 ed9b4	6400302f	amoand.d.aq zero, zero, (zero)
+ed9e0	64004073	hlv.h zero, (zero)
+ed9e4	640040f3	hlv.h ra, (zero)
+edad0	6405852f	amoand.b.aq a0, zero, (a1)
+edaf8	6405952f	amoand.h.aq a0, zero, (a1)
 edb20	6405a52f	amoand.w.aq a0, zero, (a1)
 edb48	6405b52f	amoand.d.aq a0, zero, (a1)
-edef8	6420703b	<unknown>
-ef4d0	64c06533	<unknown>
-f0ad8	6565c553	<unknown>
+edc5c	64104073	hlv.hu zero, (zero)
+edc60	641040f3	hlv.hu ra, (zero)
+ee0e8	64304073	hlvx.hu zero, (zero)
+ee0ec	643040f3	hlvx.hu ra, (zero)
+eea34	64701513	<unknown>
+f00c0	6515a553	<unknown>
+f1768	65d042f3	<unknown>
+f1cf0	6600002f	amoand.b.aqrl zero, zero, (zero)
+f1cfc	66000073	hinval.gvma zero, zero
+f1d14	6600102f	amoand.h.aqrl zero, zero, (zero)
 f1d34	6600202f	amoand.w.aqrl zero, zero, (zero)
 f1d54	6600302f	amoand.d.aqrl zero, zero, (zero)
+f1d80	66004073	hsv.h zero, (zero)
+f1dfc	6600c073	hsv.h zero, (ra)
+f1e64	66058073	hinval.gvma a1, zero
+f1e70	6605852f	amoand.b.aqrl a0, zero, (a1)
+f1e98	6605952f	amoand.h.aqrl a0, zero, (a1)
 f1ec0	6605a52f	amoand.w.aqrl a0, zero, (a1)
 f1ee8	6605b52f	amoand.d.aqrl a0, zero, (a1)
-f212c	6615c073	<unknown>
-f36f0	66b5a553	<unknown>
-f4d00	6760151b	<unknown>
+f2e54	6670728f	<unknown>
+f45e4	6725300f	<unknown>
+f5e2c	67e5c2f3	<unknown>
 f60b8	68001033	binv zero, zero, zero
 f60c4	68001513	binvi a0, zero, 0x0
+f6120	68004073	hlv.w zero, (zero)
+f6124	680040f3	hlv.w ra, (zero)
 f6224	68059013	binvi zero, a1, 0x0
 f623c	68059533	binv a0, a1, zero
-f635c	6810100f	<unknown>
-f79b4	68b0551b	<unknown>
-f90ec	69604573	<unknown>
-fa7cc	6a15300f	<unknown>
-fbe04	6ab5901b	<unknown>
-fd51c	6b65600f	<unknown>
+f639c	68104073	hlv.wu zero, (zero)
+f63a0	681040f3	hlv.wu ra, (zero)
+f6828	68304073	hlvx.wu zero, (zero)
+f682c	683040f3	hlvx.wu ra, (zero)
+f757c	6890251b	<unknown>
+f8ca8	6940128f	<unknown>
+fa3f8	69f5e01b	<unknown>
+fa4c0	6a004073	hsv.w zero, (zero)
+fa53c	6a00c073	hsv.w zero, (ra)
+fbad4	6a95f553	<unknown>
+fd2f8	6b55028f	<unknown>
 fd888	6b805513	rev8 a0, zero
 fd9b0	6b85d013	rev8 zero, a1
-fec24	6c15c573	<unknown>
-1001a0	6cb59013	<unknown>
-101788	6d55e01b	<unknown>
-102dc8	6e05d53b	<unknown>
-104340	6ea58553	<unknown>
-105920	6f45d51b	<unknown>
-106fa8	7000428f	<unknown>
-1084d0	7095728f	<unknown>
-109b60	7140400f	<unknown>
-10b1c0	71f5728f	<unknown>
-10c710	7285d013	<unknown>
-10dd78	7332c0f3	<unknown>
-10f400	73e5d013	<unknown>
-11094c	7480300f	<unknown>
-111f18	7520c573	<unknown>
-1135a0	75d5c553	<unknown>
-114ae4	7670228f	<unknown>
-1160b8	7710c0f3	<unknown>
-11773c	77c5c2f3	<unknown>
-118c94	786040f3	<unknown>
-11a2b8	7905728f	<unknown>
-11b970	79c0151b	<unknown>
-11ceac	7a55700f	<unknown>
-11e4f8	7af5d013	<unknown>
+fe860	6c004073	hlv.d zero, (zero)
+fe864	6c0040f3	hlv.d ra, (zero)
+feb4c	6c12c2f3	<unknown>
+1000e4	6cb04573	<unknown>
+101738	6d55b51b	<unknown>
+102c00	6e004073	hsv.d zero, (zero)
+102c7c	6e00c073	hsv.d zero, (ra)
+102d9c	6e05c533	<unknown>
+10440c	6ea5f553	<unknown>
+105ac0	6f55a553	<unknown>
+107204	7010300f	<unknown>
+108780	70a5e01b	<unknown>
+109ddc	7155100f	<unknown>
+10b434	72058533	<unknown>
+10c9b8	72a040f3	<unknown>
+10dff8	7345a01b	<unknown>
+10f698	74002033	<unknown>
+110bd0	7492c573	<unknown>
+112240	7535f51b	<unknown>
+1138c0	75f2c573	<unknown>
+114de4	76859513	<unknown>
+1163d0	7725e553	<unknown>
+117a60	77e2c0f3	<unknown>
+118f80	78759013	<unknown>
+11a600	792042f3	<unknown>
+11bc70	79d59013	<unknown>
+11d1b4	7a65d553	<unknown>
+11e818	7b15028f	<unknown>
 11e940	7b200073	dret
-11fb9c	7bb0751b	<unknown>
-121120	7c50151b	<unknown>
-12269c	7ce5c573	<unknown>
-123d38	7da0700f	<unknown>
-125600	7e30300f	<unknown>
-126de4	7eb5400f	<unknown>
-1284e4	7f501513	<unknown>
-129ca8	7ff5c0f3	<unknown>
+11feb0	7bc5e01b	<unknown>
+1213fc	7c60528f	<unknown>
+122a38	7d05a01b	<unknown>
+1240e8	7dc040f3	<unknown>
+1259f8	7e35d013	<unknown>
+1271e8	7ec58553	<unknown>
+128880	7f65e01b	<unknown>
+129d9c	8000002f	amomin.b zero, zero, (zero)
+129e08	8000102f	amomin.h zero, zero, (zero)
 129e58	8000202f	amomin.w zero, zero, (zero)
 129ea8	8000302f	amomin.d zero, zero, (zero)
+12a12c	8005852f	amomin.b a0, zero, (a1)
+12a150	80059013	<unknown>
+12a184	8005952f	amomin.h a0, zero, (a1)
 12a1dc	8005a52f	amomin.w a0, zero, (a1)
 12a234	8005b52f	amomin.d a0, zero, (a1)
-12b560	8070028f	<unknown>
-12cc64	81105513	<unknown>
+12b968	80901513	<unknown>
+12d090	8130c2f3	<unknown>
 12e1e8	81c04073	mop.r.0 zero, zero
 12e1ec	81c040f3	mop.r.0 ra, zero
-12e344	81c5d51b	<unknown>
 12e3e0	81d04073	mop.r.1 zero, zero
 12e3e4	81d040f3	mop.r.1 ra, zero
 12e5d8	81e04073	mop.r.2 zero, zero
 12e5dc	81e040f3	mop.r.2 ra, zero
 12e7d0	81f04073	mop.r.3 zero, zero
 12e7d4	81f040f3	mop.r.3 ra, zero
+12e864	81f5328f	<unknown>
+12e974	8200002f	amomin.b.rl zero, zero, (zero)
+12e998	8200102f	amomin.h.rl zero, zero, (zero)
 12e9b8	8200202f	amomin.w.rl zero, zero, (zero)
 12e9d8	8200302f	amomin.d.rl zero, zero, (zero)
 12ea04	82004073	mop.rr.0 zero, zero, zero
 12ea08	820040f3	mop.rr.0 ra, zero, zero
+12eaf4	8205852f	amomin.b.rl a0, zero, (a1)
+12eb1c	8205952f	amomin.h.rl a0, zero, (a1)
 12eb44	8205a52f	amomin.w.rl a0, zero, (a1)
 12eb6c	8205b52f	amomin.d.rl a0, zero, (a1)
-12fd14	8285228f	<unknown>
+130294	82b05513	<unknown>
 131378	8330000f	fence.tso
-131850	8355300f	<unknown>
+131df8	8380751b	<unknown>
+132d14	8400002f	amomin.b.aq zero, zero, (zero)
+132d38	8400102f	amomin.h.aq zero, zero, (zero)
 132d58	8400202f	amomin.w.aq zero, zero, (zero)
 132d78	8400302f	amomin.d.aq zero, zero, (zero)
+132e94	8405852f	amomin.b.aq a0, zero, (a1)
+132ebc	8405952f	amomin.h.aq a0, zero, (a1)
 132ee4	8405a52f	amomin.w.aq a0, zero, (a1)
 132f0c	8405b52f	amomin.d.aq a0, zero, (a1)
-133260	842042f3	<unknown>
-13483c	84c040f3	<unknown>
-135e18	85658073	<unknown>
+1336fc	84401033	<unknown>
+134d60	84e01513	<unknown>
+1363d4	8595328f	<unknown>
 136928	85c04073	mop.r.4 zero, zero
 13692c	85c040f3	mop.r.4 ra, zero
 136b20	85d04073	mop.r.5 zero, zero
@@ -795,18 +1025,21 @@ fec24	6c15c573	<unknown>
 136d1c	85e040f3	mop.r.6 ra, zero
 136f10	85f04073	mop.r.7 zero, zero
 136f14	85f040f3	mop.r.7 ra, zero
+1370b4	8600002f	amomin.b.aqrl zero, zero, (zero)
+1370d8	8600102f	amomin.h.aqrl zero, zero, (zero)
 1370f8	8600202f	amomin.w.aqrl zero, zero, (zero)
 137118	8600302f	amomin.d.aqrl zero, zero, (zero)
 137144	86004073	mop.rr.1 zero, zero, zero
 137148	860040f3	mop.rr.1 ra, zero, zero
+137234	8605852f	amomin.b.aqrl a0, zero, (a1)
+13725c	8605952f	amomin.h.aqrl a0, zero, (a1)
 137284	8605a52f	amomin.w.aqrl a0, zero, (a1)
 1372ac	8605b52f	amomin.d.aqrl a0, zero, (a1)
-1376bc	8625528f	<unknown>
-139014	86d59013	<unknown>
-13abb4	87b5951b	<unknown>
-13c2c4	8860002f	<unknown>
-13d8f0	8900551b	<unknown>
-13ef70	89b5a51b	<unknown>
+137d50	8650402f	<unknown>
+1397bc	8715428f	<unknown>
+13b358	87f5600f	<unknown>
+13c8b8	8885d01b	<unknown>
+13df20	8932c2f3	<unknown>
 13f068	89c04073	mop.r.8 zero, zero
 13f06c	89c040f3	mop.r.8 ra, zero
 13f260	89d04073	mop.r.9 zero, zero
@@ -815,13 +1048,14 @@ fec24	6c15c573	<unknown>
 13f45c	89e040f3	mop.r.10 ra, zero
 13f650	89f04073	mop.r.11 zero, zero
 13f654	89f040f3	mop.r.11 ra, zero
+13f6f4	89f5528f	<unknown>
 13f884	8a004073	mop.rr.2 zero, zero, zero
 13f888	8a0040f3	mop.rr.2 ra, zero, zero
-1408bc	8a700073	<unknown>
-1423c8	8b35e51b	<unknown>
-143e64	8c10128f	<unknown>
-1453e0	8ca5c573	<unknown>
-1469c8	8d50300f	<unknown>
+141050	8aa5d513	<unknown>
+142b50	8b75b553	<unknown>
+144410	8c3170b3	<unknown>
+1459f4	8cd0200f	<unknown>
+147064	8d85428f	<unknown>
 1477a8	8dc04073	mop.r.12 zero, zero
 1477ac	8dc040f3	mop.r.12 ra, zero
 1479a0	8dd04073	mop.r.13 zero, zero
@@ -832,37 +1066,40 @@ fec24	6c15c573	<unknown>
 147d94	8df040f3	mop.r.15 ra, zero
 147fc4	8e004073	mop.rr.3 zero, zero, zero
 147fc8	8e0040f3	mop.rr.3 ra, zero, zero
-1481d4	8e05f52f	<unknown>
-149b4c	8ec58033	<unknown>
-14b604	8f95528f	<unknown>
-14cddc	9045328f	<unknown>
-14e3e8	90e5300f	<unknown>
-14fa94	9195f51b	<unknown>
-151044	9240028f	<unknown>
-15261c	92d5b51b	<unknown>
-153cb8	93904573	<unknown>
-155278	943150b3	<unknown>
-1567dc	94c5e51b	<unknown>
-157e54	958042f3	<unknown>
-159458	9625c51b	<unknown>
-15a9cc	96c58033	<unknown>
-15bff4	977040f3	<unknown>
-15d628	9820102f	<unknown>
-15eba8	98b5d513	<unknown>
-16020c	9962c573	<unknown>
-161850	9a10751b	<unknown>
-162de4	9ab0351b	<unknown>
-164420	9b559513	<unknown>
-165a88	9c05b51b	<unknown>
-167000	9ca2c073	<unknown>
-1685bc	9d459013	<unknown>
-169c64	9e00128f	<unknown>
-16b1a0	9e90c2f3	<unknown>
-16c75c	9f358553	<unknown>
-16de08	9ff0228f	<unknown>
+14891c	8e401033	<unknown>
+14a294	8ef5951b	<unknown>
+14be40	8fd5a51b	<unknown>
+14d458	9072c073	<unknown>
+14eab8	9115e51b	<unknown>
+150148	91d2c073	<unknown>
+151668	92658573	<unknown>
+152ce8	9310428f	<unknown>
+154358	93c58573	<unknown>
+1558cc	94602033	<unknown>
+156f00	9505000f	<unknown>
+15858c	95b5d51b	<unknown>
+159af4	9652c573	<unknown>
+15b0a0	96f2c2f3	<unknown>
+15c728	97a5d01b	<unknown>
+15dca8	98459513	<unknown>
+15f2b0	98e5901b	<unknown>
+160964	99a0328f	<unknown>
+161f0c	9a40251b	<unknown>
+1634ec	9ad5e01b	<unknown>
+164b84	9b90c573	<unknown>
+166130	9c35100f	<unknown>
+167724	9cd040f3	<unknown>
+168d94	9d858553	<unknown>
+16a3ac	9e30328f	<unknown>
+16b900	9ec5a54f	<unknown>
+16cf24	9f75728f	<unknown>
+16dfd4	a000002f	amomax.b zero, zero, (zero)
+16dff8	a000102f	amomax.h zero, zero, (zero)
 16e018	a000202f	amomax.w zero, zero, (zero)
 16e038	a000302f	amomax.d zero, zero, (zero)
+16e154	a005852f	amomax.b a0, zero, (a1)
 16e160	a0058553	fle.s a0, fa1, ft0
+16e17c	a005952f	amomax.h a0, zero, (a1)
 16e188	a0059553	flt.s a0, fa1, ft0
 16e1a4	a005a52f	amomax.w a0, zero, (a1)
 16e1b0	a005a553	feq.s a0, fa1, ft0
@@ -874,12 +1111,16 @@ fec24	6c15c573	<unknown>
 16e3e4	a015a553	feq.s a0, fa1, ft1
 16e424	a015c553	fleq.s a0, fa1, ft1
 16e440	a015d553	fltq.s a0, fa1, ft1
-16f4a4	a090128f	<unknown>
-170c5c	a140628f	<unknown>
+16e5c4	a025228f	<unknown>
+16fd5c	a0c5d52f	<unknown>
+171534	a185c01b	<unknown>
+172374	a200002f	amomax.b.rl zero, zero, (zero)
+172398	a200102f	amomax.h.rl zero, zero, (zero)
 1723b8	a200202f	amomax.w.rl zero, zero, (zero)
 1723d8	a200302f	amomax.d.rl zero, zero, (zero)
-172434	a2005513	<unknown>
+1724f4	a205852f	amomax.b.rl a0, zero, (a1)
 172500	a2058553	fle.d a0, fa1, ft0
+17251c	a205952f	amomax.h.rl a0, zero, (a1)
 172528	a2059553	flt.d a0, fa1, ft0
 172544	a205a52f	amomax.w.rl a0, zero, (a1)
 172550	a205a553	feq.d a0, fa1, ft0
@@ -891,91 +1132,117 @@ fec24	6c15c573	<unknown>
 172784	a215a553	feq.d a0, fa1, ft1
 1727c4	a215c553	fleq.d a0, fa1, ft1
 1727e0	a215d553	fltq.d a0, fa1, ft1
-173af4	a2a5028f	<unknown>
-1752b4	a355a01b	<unknown>
+172c84	a235a01b	<unknown>
+17443c	a2e0700f	<unknown>
+175c18	a3a5100f	<unknown>
+176714	a400002f	amomax.b.aq zero, zero, (zero)
+176738	a400102f	amomax.h.aq zero, zero, (zero)
 176758	a400202f	amomax.w.aq zero, zero, (zero)
 176778	a400302f	amomax.d.aq zero, zero, (zero)
+176894	a405852f	amomax.b.aq a0, zero, (a1)
+1768a0	a4058553	fle.h a0, fa1, ft0
+1768bc	a405952f	amomax.h.aq a0, zero, (a1)
+1768c8	a4059553	flt.h a0, fa1, ft0
 1768e4	a405a52f	amomax.w.aq a0, zero, (a1)
+1768f0	a405a553	feq.h a0, fa1, ft0
 17690c	a405b52f	amomax.d.aq a0, zero, (a1)
-176a50	a410600f	<unknown>
-178028	a4b04573	<unknown>
-179600	a555500f	<unknown>
+176948	a405c553	fleq.h a0, fa1, ft0
+176970	a405d553	fltq.h a0, fa1, ft0
+176aec	a4158553	fle.h a0, fa1, ft1
+176b08	a4159553	flt.h a0, fa1, ft1
+176b24	a415a553	feq.h a0, fa1, ft1
+176b64	a415c553	fleq.h a0, fa1, ft1
+176b80	a415d553	fltq.h a0, fa1, ft1
+177384	a450251b	<unknown>
+178b44	a5000573	<unknown>
+17a32c	a5c040f3	<unknown>
+17aab4	a600002f	amomax.b.aqrl zero, zero, (zero)
+17aad8	a600102f	amomax.h.aqrl zero, zero, (zero)
 17aaf8	a600202f	amomax.w.aqrl zero, zero, (zero)
 17ab18	a600302f	amomax.d.aqrl zero, zero, (zero)
-17ac64	a605953b	<unknown>
+17ac34	a605852f	amomax.b.aqrl a0, zero, (a1)
+17ac5c	a605952f	amomax.h.aqrl a0, zero, (a1)
 17ac84	a605a52f	amomax.w.aqrl a0, zero, (a1)
 17acac	a605b52f	amomax.d.aqrl a0, zero, (a1)
-17c234	a6a5028f	<unknown>
-17d834	a745c01b	<unknown>
-17eebc	a8003033	<unknown>
-1803ec	a895228f	<unknown>
-181a68	a940100f	<unknown>
-1830dc	a9f5228f	<unknown>
-184618	aa85b01b	<unknown>
-185c84	ab30628f	<unknown>
-187308	abe5b01b	<unknown>
-188854	ac800073	<unknown>
-189e20	ad20551b	<unknown>
-18b4a0	add5a51b	<unknown>
-18c9f0	ae65f553	<unknown>
-18dfc0	af10528f	<unknown>
-18f630	afc59553	<unknown>
-190ba8	b060302f	<unknown>
-1921d4	b105228f	<unknown>
-193878	b1b5f01b	<unknown>
-194dc8	b255200f	<unknown>
-196400	b2f5b01b	<unknown>
-197aa4	b3b0451b	<unknown>
-199030	b4500033	<unknown>
-19a598	b4e5a51b	<unknown>
-19bc40	b5a0428f	<unknown>
-19d1e4	b640328f	<unknown>
-19e728	b6d59553	<unknown>
-19fde0	b7904073	<unknown>
-1a13a4	b83130bb	<unknown>
-1a2968	b8c5f533	<unknown>
-1a3ff8	b982c2f3	<unknown>
-1a560c	ba30028f	<unknown>
-1a6b8c	bac5a01b	<unknown>
-1a8208	bb75901b	<unknown>
-1a9838	bc207033	<unknown>
-1aadd8	bcc0453b	<unknown>
-1ac3a8	bd658573	<unknown>
-1ad9e0	be15500f	<unknown>
-1aef8c	beb0c0f3	<unknown>
-1b0540	bf558073	<unknown>
+17b9a8	a660402f	<unknown>
+17cf9c	a702c573	<unknown>
+17e628	a7b5d513	<unknown>
+17fb90	a852c2f3	<unknown>
+1811b0	a8f59513	<unknown>
+182864	a9b0351b	<unknown>
+183de4	aa45e553	<unknown>
+1853f0	aae5e51b	<unknown>
+186a80	aba2c073	<unknown>
+188018	ac40551b	<unknown>
+189620	ace0428f	<unknown>
+18ac90	ad958573	<unknown>
+18c250	ae35a51b	<unknown>
+18d7c0	aed04073	<unknown>
+18ee28	af858073	<unknown>
+190448	b030303b	<unknown>
+1919f4	b0c5c01b	<unknown>
+193060	b175d01b	<unknown>
+194668	b225300f	<unknown>
+195c10	b2c0752f	<unknown>
+19729c	b370328f	<unknown>
+1988d0	b4200073	<unknown>
+199e54	b4b5c553	<unknown>
+19b4bc	b560c573	<unknown>
+19caf4	b610628f	<unknown>
+19e088	b6b0228f	<unknown>
+19f65c	b750c0f3	<unknown>
+1a0ca4	b805428f	<unknown>
+1a2224	b8a0151b	<unknown>
+1a385c	b945728f	<unknown>
+1a4f14	ba00100f	<unknown>
+1a6448	ba90728f	<unknown>
+1a7a9c	bb35d013	<unknown>
+1a9138	bbf0728f	<unknown>
+1aa650	bc85600f	<unknown>
+1abcd8	bd30300f	<unknown>
+1ad340	bde5600f	<unknown>
+1ae890	be75c51b	<unknown>
+1afe70	bf20228f	<unknown>
+1b14e0	bfd5500f	<unknown>
+1b19d4	c000002f	amominu.b zero, zero, (zero)
+1b19f8	c000102f	amominu.h zero, zero, (zero)
 1b1a18	c000202f	amominu.w zero, zero, (zero)
 1b1a38	c000302f	amominu.d zero, zero, (zero)
+1b1b54	c005852f	amominu.b a0, zero, (a1)
 1b1b60	c0058553	fcvt.w.s a0, fa1, rne
+1b1b7c	c005952f	amominu.h a0, zero, (a1)
 1b1b88	c0059553	fcvt.w.s a0, fa1, rtz
 1b1ba4	c005a52f	amominu.w a0, zero, (a1)
 1b1bcc	c005b52f	amominu.d a0, zero, (a1)
-1b1bd0	c005b533	<unknown>
 1b1dac	c0158553	fcvt.wu.s a0, fa1, rne
 1b1dc8	c0159553	fcvt.wu.s a0, fa1, rtz
 1b2004	c0258553	fcvt.l.s a0, fa1, rne
 1b2020	c0259553	fcvt.l.s a0, fa1, rtz
 1b22bc	c0358553	fcvt.lu.s a0, fa1, rne
 1b22d8	c0359553	fcvt.lu.s a0, fa1, rtz
-1b3208	c0a5c073	<unknown>
-1b488c	c152c0f3	<unknown>
+1b2b6c	c075028f	<unknown>
+1b4224	c120328f	<unknown>
 1b55e8	c1c04073	mop.r.16 zero, zero
 1b55ec	c1c040f3	mop.r.16 ra, zero
 1b57e0	c1d04073	mop.r.17 zero, zero
 1b57e4	c1d040f3	mop.r.17 ra, zero
+1b5968	c1d5f01b	<unknown>
 1b59d8	c1e04073	mop.r.18 zero, zero
 1b59dc	c1e040f3	mop.r.18 ra, zero
 1b5bd0	c1f04073	mop.r.19 zero, zero
 1b5bd4	c1f040f3	mop.r.19 ra, zero
+1b5d74	c200002f	amominu.b.rl zero, zero, (zero)
+1b5d98	c200102f	amominu.h.rl zero, zero, (zero)
 1b5db8	c200202f	amominu.w.rl zero, zero, (zero)
 1b5dd8	c200302f	amominu.d.rl zero, zero, (zero)
 1b5e04	c2004073	mop.rr.4 zero, zero, zero
 1b5e08	c20040f3	mop.rr.4 ra, zero, zero
+1b5ef4	c205852f	amominu.b.rl a0, zero, (a1)
 1b5f00	c2058553	fcvt.w.d a0, fa1, rne
+1b5f1c	c205952f	amominu.h.rl a0, zero, (a1)
 1b5f28	c2059553	fcvt.w.d a0, fa1, rtz
 1b5f44	c205a52f	amominu.w.rl a0, zero, (a1)
 1b5f6c	c205b52f	amominu.d.rl a0, zero, (a1)
-1b6108	c215200f	<unknown>
 1b614c	c2158553	fcvt.wu.d a0, fa1, rne
 1b6168	c2159553	fcvt.wu.d a0, fa1, rtz
 1b63a4	c2258553	fcvt.l.d a0, fa1, rne
@@ -983,15 +1250,27 @@ fec24	6c15c573	<unknown>
 1b665c	c2358553	fcvt.lu.d a0, fa1, rne
 1b6678	c2359553	fcvt.lu.d a0, fa1, rtz
 1b7170	c2859553	fcvtmod.w.d a0, fa1, rtz
-1b7b58	c2c5e54f	<unknown>
-1b96f4	c3a5d51b	<unknown>
+1b7444	c2a0151b	<unknown>
+1b8fa4	c370351b	<unknown>
+1ba114	c400002f	amominu.b.aq zero, zero, (zero)
+1ba138	c400102f	amominu.h.aq zero, zero, (zero)
 1ba158	c400202f	amominu.w.aq zero, zero, (zero)
 1ba178	c400302f	amominu.d.aq zero, zero, (zero)
+1ba294	c405852f	amominu.b.aq a0, zero, (a1)
+1ba2a0	c4058553	fcvt.w.h a0, fa1, rne
+1ba2bc	c405952f	amominu.h.aq a0, zero, (a1)
+1ba2c8	c4059553	fcvt.w.h a0, fa1, rtz
 1ba2e4	c405a52f	amominu.w.aq a0, zero, (a1)
 1ba30c	c405b52f	amominu.d.aq a0, zero, (a1)
-1bae70	c455300f	<unknown>
-1bc43c	c4f5628f	<unknown>
-1bdaf4	c5b0128f	<unknown>
+1ba4ec	c4158553	fcvt.wu.h a0, fa1, rne
+1ba508	c4159553	fcvt.wu.h a0, fa1, rtz
+1ba744	c4258553	fcvt.l.h a0, fa1, rne
+1ba760	c4259553	fcvt.l.h a0, fa1, rtz
+1ba97c	c43150bb	<unknown>
+1ba9fc	c4358553	fcvt.lu.h a0, fa1, rne
+1baa18	c4359553	fcvt.lu.h a0, fa1, rtz
+1bc000	c4d0c2f3	<unknown>
+1bd688	c585c51b	<unknown>
 1bdd28	c5c04073	mop.r.20 zero, zero
 1bdd2c	c5c040f3	mop.r.20 ra, zero
 1bdf20	c5d04073	mop.r.21 zero, zero
@@ -1000,33 +1279,37 @@ fec24	6c15c573	<unknown>
 1be11c	c5e040f3	mop.r.22 ra, zero
 1be310	c5f04073	mop.r.23 zero, zero
 1be314	c5f040f3	mop.r.23 ra, zero
+1be4b4	c600002f	amominu.b.aqrl zero, zero, (zero)
+1be4d8	c600102f	amominu.h.aqrl zero, zero, (zero)
 1be4f8	c600202f	amominu.w.aqrl zero, zero, (zero)
 1be518	c600302f	amominu.d.aqrl zero, zero, (zero)
 1be544	c6004073	mop.rr.5 zero, zero, zero
 1be548	c60040f3	mop.rr.5 ra, zero, zero
+1be634	c605852f	amominu.b.aqrl a0, zero, (a1)
+1be65c	c605952f	amominu.h.aqrl a0, zero, (a1)
 1be684	c605a52f	amominu.w.aqrl a0, zero, (a1)
 1be6ac	c605b52f	amominu.d.aqrl a0, zero, (a1)
-1bf458	c665100f	<unknown>
-1c0ed4	c730128f	<unknown>
-1c29c8	c8058073	<unknown>
-1c3f54	c8a0400f	<unknown>
-1c558c	c945951b	<unknown>
+1befbc	c645328f	<unknown>
+1c0a00	c705901b	<unknown>
+1c25a0	c7e59553	<unknown>
+1c3b70	c880428f	<unknown>
+1c51b8	c925a51b	<unknown>
 1c6468	c9c04073	mop.r.24 zero, zero
 1c646c	c9c040f3	mop.r.24 ra, zero
 1c6660	c9d04073	mop.r.25 zero, zero
 1c6664	c9d040f3	mop.r.25 ra, zero
 1c6858	c9e04073	mop.r.26 zero, zero
 1c685c	c9e040f3	mop.r.26 ra, zero
+1c693c	c9e5951b	<unknown>
 1c6a50	c9f04073	mop.r.27 zero, zero
 1c6a54	c9f040f3	mop.r.27 ra, zero
 1c6c84	ca004073	mop.rr.6 zero, zero, zero
 1c6c88	ca0040f3	mop.rr.6 ra, zero, zero
-1c6da0	ca059533	<unknown>
-1c8738	cac0453b	<unknown>
-1ca268	cb90728f	<unknown>
-1cba68	cc40c2f3	<unknown>
-1ccfec	cce0200f	<unknown>
-1ce65c	cd95428f	<unknown>
+1c82a8	caa0028f	<unknown>
+1c9db4	cb65e553	<unknown>
+1cb700	cc30302f	<unknown>
+1ccc94	ccc5b53b	<unknown>
+1ce318	cd75c573	<unknown>
 1cebac	cdc040f3	ssrdp ra
 1cebb4	cdc042f3	ssrdp t0
 1cec00	cdc0c073	sspopchk ra
@@ -1042,10 +1325,10 @@ fec24	6c15c573	<unknown>
 1cf3c8	ce0040f3	mop.rr.7 ra, zero, zero
 1cf3d0	ce0042f3	mop.rr.7 t0, zero, zero
 1cf640	ce104073	sspush ra
-1cff20	ce45e51b	<unknown>
+1cfb88	ce3140af	<unknown>
 1cffdc	ce504073	sspush t0
-1d1888	cf059513	<unknown>
-1d33d8	cfe5500f	<unknown>
+1d1488	cee58573	<unknown>
+1d2fdc	cfc5328f	<unknown>
 1d3860	d0058553	fcvt.s.w fa0, a1, rne
 1d3888	d0059553	fcvt.s.w fa0, a1, rtz
 1d3aac	d0158553	fcvt.s.wu fa0, a1, rne
@@ -1054,9 +1337,9 @@ fec24	6c15c573	<unknown>
 1d3d20	d0259553	fcvt.s.l fa0, a1, rtz
 1d3fbc	d0358553	fcvt.s.lu fa0, a1, rne
 1d3fd8	d0359553	fcvt.s.lu fa0, a1, rtz
-1d4a24	d080651b	<unknown>
-1d607c	d125c553	<unknown>
-1d7714	d1e0651b	<unknown>
+1d46ac	d065728f	<unknown>
+1d5d3c	d110400f	<unknown>
+1d739c	d1c5728f	<unknown>
 1d7c00	d2058553	fcvt.d.w fa0, a1
 1d7c28	d2059553	fcvt.d.w fa0, a1, rtz
 1d7c50	d205a553	fcvt.d.w fa0, a1, rdn
@@ -1067,105 +1350,132 @@ fec24	6c15c573	<unknown>
 1d80c0	d2259553	fcvt.d.l fa0, a1, rtz
 1d835c	d2358553	fcvt.d.lu fa0, a1, rne
 1d8378	d2359553	fcvt.d.lu fa0, a1, rtz
-1d8cd0	d275c51b	<unknown>
-1da338	d320c2f3	<unknown>
-1db9c0	d3d5c51b	<unknown>
-1dcf04	d470200f	<unknown>
-1de4d8	d510c073	<unknown>
-1dfb5c	d5c5c0f3	<unknown>
-1e10b4	d6604073	<unknown>
-1e2670	d700728f	<unknown>
-1e3cfc	d7b5c01b	<unknown>
-1e5264	d850703b	<unknown>
-1e6878	d8f5600f	<unknown>
-1e7f30	d9b0100f	<unknown>
-1e94ac	da45c553	<unknown>
-1eaab8	dae5c51b	<unknown>
-1ec14c	dba0628f	<unknown>
-1ed6f0	dc4042f3	<unknown>
-1eec54	dcd5c0f3	<unknown>
-1f02e8	dd90551b	<unknown>
-1f18a8	de3160bb	<unknown>
-1f2e0c	dec5e543	<unknown>
-1f4488	df80528f	<unknown>
+1d8994	d260502f	<unknown>
+1d9fc8	d3059513	<unknown>
+1db67c	d3c0351b	<unknown>
+1dbfa0	d4058553	fcvt.h.w fa0, a1, rne
+1dbfc8	d4059553	fcvt.h.w fa0, a1, rtz
+1dc1ec	d4158553	fcvt.h.wu fa0, a1, rne
+1dc208	d4159553	fcvt.h.wu fa0, a1, rtz
+1dc444	d4258553	fcvt.h.l fa0, a1, rne
+1dc460	d4259553	fcvt.h.l fa0, a1, rtz
+1dc6fc	d4358553	fcvt.h.lu fa0, a1, rne
+1dc718	d4359553	fcvt.h.lu fa0, a1, rtz
+1dcc5c	d455e553	<unknown>
+1de29c	d500451b	<unknown>
+1df908	d5b5901b	<unknown>
+1e0e90	d650551b	<unknown>
+1e2438	d6f0428f	<unknown>
+1e3aa8	d7a58573	<unknown>
+1e5044	d845028f	<unknown>
+1e6650	d8e5000f	<unknown>
+1e7cdc	d995d51b	<unknown>
+1e92a8	da35f553	<unknown>
+1ea864	dad5951b	<unknown>
+1ebf1c	db90400f	<unknown>
+1ed4e0	dc3130b3	<unknown>
+1eeaa4	dcc5f52f	<unknown>
+1f0134	dd82c0f3	<unknown>
+1f1748	de300073	<unknown>
+1f2ca0	dec5951b	<unknown>
+1f42d4	df70c573	<unknown>
+1f53d4	e000002f	amomaxu.b zero, zero, (zero)
+1f53f8	e000102f	amomaxu.h zero, zero, (zero)
 1f5418	e000202f	amomaxu.w zero, zero, (zero)
 1f5438	e000302f	amomaxu.d zero, zero, (zero)
+1f5554	e005852f	amomaxu.b a0, zero, (a1)
 1f5560	e0058553	fmv.x.w a0, fa1
+1f557c	e005952f	amomaxu.h a0, zero, (a1)
 1f5588	e0059553	fclass.s a0, fa1
 1f55a4	e005a52f	amomaxu.w a0, zero, (a1)
 1f55cc	e005b52f	amomaxu.d a0, zero, (a1)
-1f5acc	e025f51b	<unknown>
-1f7090	e0c5a53b	<unknown>
-1f8730	e175b553	<unknown>
+1f5940	e020528f	<unknown>
+1f6f54	e0c06533	<unknown>
+1f8610	e1704073	<unknown>
+1f9774	e200002f	amomaxu.b.rl zero, zero, (zero)
+1f9798	e200102f	amomaxu.h.rl zero, zero, (zero)
 1f97b8	e200202f	amomaxu.w.rl zero, zero, (zero)
 1f97d8	e200302f	amomaxu.d.rl zero, zero, (zero)
+1f98f4	e205852f	amomaxu.b.rl a0, zero, (a1)
 1f9900	e2058553	fmv.x.d a0, fa1
+1f991c	e205952f	amomaxu.h.rl a0, zero, (a1)
 1f9928	e2059553	fclass.d a0, fa1
 1f9944	e205a52f	amomaxu.w.rl a0, zero, (a1)
 1f996c	e205b52f	amomaxu.d.rl a0, zero, (a1)
-1f9d64	e225228f	<unknown>
-1fb340	e2c5000f	<unknown>
-1fc9ec	e370651b	<unknown>
+1f9c84	e220300f	<unknown>
+1fb29c	e2c040f3	<unknown>
+1fc934	e365e553	<unknown>
+1fdb14	e400002f	amomaxu.b.aq zero, zero, (zero)
+1fdb38	e400102f	amomaxu.h.aq zero, zero, (zero)
 1fdb58	e400202f	amomaxu.w.aq zero, zero, (zero)
 1fdb78	e400302f	amomaxu.d.aq zero, zero, (zero)
+1fdc94	e405852f	amomaxu.b.aq a0, zero, (a1)
 1fdca0	e4058553	fmv.x.h a0, fa1
+1fdcbc	e405952f	amomaxu.h.aq a0, zero, (a1)
+1fdcc8	e4059553	fclass.h a0, fa1
 1fdce4	e405a52f	amomaxu.w.aq a0, zero, (a1)
 1fdd0c	e405b52f	amomaxu.d.aq a0, zero, (a1)
-1fe044	e420400f	<unknown>
-1ff614	e4c0300f	<unknown>
-200bf4	e565428f	<unknown>
+1fdfb4	e415f51b	<unknown>
+1ff5d0	e4c00573	<unknown>
+200c58	e565a51b	<unknown>
+201eb4	e600002f	amomaxu.b.aqrl zero, zero, (zero)
+201ed8	e600102f	amomaxu.h.aqrl zero, zero, (zero)
 201ef8	e600202f	amomaxu.w.aqrl zero, zero, (zero)
 201f18	e600302f	amomaxu.d.aqrl zero, zero, (zero)
+202034	e605852f	amomaxu.b.aqrl a0, zero, (a1)
+20205c	e605952f	amomaxu.h.aqrl a0, zero, (a1)
 202084	e605a52f	amomaxu.w.aqrl a0, zero, (a1)
 2020ac	e605b52f	amomaxu.d.aqrl a0, zero, (a1)
-20224c	e615228f	<unknown>
-203828	e6b5000f	<unknown>
-204e20	e755b553	<unknown>
-206470	e805c2f3	<unknown>
-2079e0	e8a5200f	<unknown>
-20905c	e9500573	<unknown>
-20a6c0	ea00600f	<unknown>
-20bc04	ea95a553	<unknown>
-20d278	eb40600f	<unknown>
-20e8f4	ebf5a553	<unknown>
-20fe48	ec90000f	<unknown>
-211414	ed305513	<unknown>
-212a8c	ede5a01b	<unknown>
-213fe4	ee75f51b	<unknown>
-2155b4	ef20500f	<unknown>
-216c24	efd5951b	<unknown>
+2022c0	e615a51b	<unknown>
+2038e4	e6b5c0f3	<unknown>
+204f0c	e760451b	<unknown>
+206548	e810300f	<unknown>
+207ac4	e8a5e01b	<unknown>
+209120	e955100f	<unknown>
+20a778	ea058533	<unknown>
+20bcfc	eaa040f3	<unknown>
+20d33c	eb45a01b	<unknown>
+20e9dc	ec002033	<unknown>
+20ff14	ec92c573	<unknown>
+211584	ed35f51b	<unknown>
+212c04	edf2c573	<unknown>
+214128	ee859513	<unknown>
+215714	ef25e553	<unknown>
+216da4	efe2c0f3	<unknown>
 2170f0	f0000553	fmv.w.x fa0, zero
 2171e4	f0008553	fmv.w.x fa0, ra
 217418	f0100553	fli.s fa0, -1.0
 2174b8	f0108553	fli.s fa0, min
-218220	f065728f	<unknown>
-2198b0	f110400f	<unknown>
-21af10	f1c5728f	<unknown>
+2183ac	f070728f	<unknown>
+219a00	f115d013	<unknown>
+21b09c	f1d0728f	<unknown>
 21b604	f2000553	fmv.d.x fa0, zero
 21b6f8	f2008553	fmv.d.x fa0, ra
 21b92c	f2100553	fli.d fa0, -1.0
 21b9cc	f2108553	fli.d fa0, min
-21c55c	f255c0f3	<unknown>
-21db9c	f300151b	<unknown>
-21f210	f3b5400f	<unknown>
+21c6a4	f260603b	<unknown>
+21dcfc	f305c01b	<unknown>
+21f390	f3c0528f	<unknown>
 21fb18	f4000553	fmv.h.x fa0, zero
 21fc0c	f4008553	fmv.h.x fa0, ra
-2207b0	f4458553	<unknown>
-221d4c	f4e0c073	<unknown>
-2233d0	f595c0f3	<unknown>
-224928	f63042f3	<unknown>
-225e84	f6c5b53b	<unknown>
-2274b4	f775a01b	<unknown>
-228ae0	f820c073	<unknown>
-22a078	f8c05513	<unknown>
-22b6fc	f965f51b	<unknown>
-22cd20	fa15d01b	<unknown>
-22e2a0	fab59513	<unknown>
-22f920	fb604573	<unknown>
-230f5c	fc10328f	<unknown>
-2324e0	fca5e51b	<unknown>
-233abc	fd5042f3	<unknown>
-235160	fe00628f	<unknown>
-236890	fe85000f	<unknown>
-237ef8	ff20751b	<unknown>
-239580	ffd5c073	<unknown>
+21fe40	f4100553	fli.h fa0, -1.0
+21fee0	f4108553	fli.h fa0, min
+2209b4	f455000f	<unknown>
+221fd4	f4f59553	<unknown>
+22368c	f5b04073	<unknown>
+224b8c	f6402033	<unknown>
+2260c4	f6d5728f	<unknown>
+22777c	f790151b	<unknown>
+228d54	f83110af	<unknown>
+22a308	f8c5e54f	<unknown>
+22b9a0	f980728f	<unknown>
+22cfb0	fa25f01b	<unknown>
+22e520	fac59033	<unknown>
+22fba8	fb75600f	<unknown>
+2311e0	fc20600f	<unknown>
+232784	fcc0400f	<unknown>
+233de8	fd65c51b	<unknown>
+2354b0	fe10c2f3	<unknown>
+236bd4	fea0151b	<unknown>
+238234	ff35f51b	<unknown>
+239938	fff04573	<unknown>

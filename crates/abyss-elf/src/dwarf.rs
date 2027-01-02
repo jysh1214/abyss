@@ -609,8 +609,83 @@ fn build_var<'a>(cx: &Cx<'a, '_>, st: &mut St, unit_idx: usize, entry: &Entry<'a
     Var { name, ty, locs }
 }
 
+/// DWARF number of the RISC-V register that holds the length of a vector register in
+/// bytes (`vlenb`, control and status register 0xc22; those are numbered from 4096).
+const DW_RISCV_VLENB: u16 = 4096 + 0xc22;
+
+/// A location in the part of a RISC-V frame that holds vectors: the frame base plus a
+/// constant plus a multiple of the length of a vector register, computed on the DWARF
+/// stack (`DW_OP_fbreg -48, DW_OP_lit2, DW_OP_bregx vlenb 0, DW_OP_mul, DW_OP_minus`).
+fn scaled_place(expr: gimli::Expression<Slice>, encoding: gimli::Encoding) -> Option<Place> {
+    /// frame base × `fb` + `c` + vlenb × `v`
+    #[derive(Clone, Copy)]
+    struct Val {
+        fb: i64,
+        c: i64,
+        v: i64,
+    }
+    let mut stack: Vec<Val> = Vec::new();
+    let mut ops = expr.operations(encoding);
+    let mut seen_vlenb = false;
+    while let Ok(Some(op)) = ops.next() {
+        match op {
+            Operation::FrameOffset { offset } => stack.push(Val { fb: 1, c: offset, v: 0 }),
+            Operation::UnsignedConstant { value } => stack.push(Val { fb: 0, c: value as i64, v: 0 }),
+            Operation::SignedConstant { value } => stack.push(Val { fb: 0, c: value, v: 0 }),
+            Operation::RegisterOffset { register, offset, .. } if register.0 == DW_RISCV_VLENB => {
+                seen_vlenb = true;
+                stack.push(Val { fb: 0, c: offset, v: 1 });
+            }
+            Operation::PlusConstant { value } => stack.last_mut()?.c += value as i64,
+            Operation::Plus | Operation::Minus => {
+                let (b, a) = (stack.pop()?, stack.last_mut()?);
+                let s = if matches!(op, Operation::Minus) { -1 } else { 1 };
+                a.fb += s * b.fb;
+                a.c = a.c.wrapping_add(s * b.c);
+                a.v += s * b.v;
+            }
+            Operation::Mul => {
+                let (b, a) = (stack.pop()?, stack.pop()?);
+                // One side is a plain number.
+                let (k, x) = if a.fb == 0 && a.v == 0 {
+                    (a.c, b)
+                } else if b.fb == 0 && b.v == 0 {
+                    (b.c, a)
+                } else {
+                    return None;
+                };
+                stack.push(Val { fb: x.fb * k, c: x.c.wrapping_mul(k), v: x.v * k });
+            }
+            Operation::Shl => {
+                let (b, a) = (stack.pop()?, stack.last_mut()?);
+                if b.fb != 0 || b.v != 0 || !(0..32).contains(&b.c) {
+                    return None;
+                }
+                a.fb <<= b.c;
+                a.c <<= b.c;
+                a.v <<= b.c;
+            }
+            Operation::Neg => {
+                let a = stack.last_mut()?;
+                *a = Val { fb: -a.fb, c: a.c.wrapping_neg(), v: -a.v };
+            }
+            _ => return None,
+        }
+        if stack.len() > 16 {
+            return None;
+        }
+    }
+    match stack[..] {
+        [Val { fb: 1, c, v }] if seen_vlenb && v != 0 => Some(Place::FrameOffsetScaled(c, v)),
+        _ => None,
+    }
+}
+
 /// Reduce a location expression to the few shapes the decompiler understands.
 fn decode_place(expr: gimli::Expression<Slice>, encoding: gimli::Encoding) -> Place {
+    if let Some(place) = scaled_place(expr, encoding) {
+        return place;
+    }
     let mut ops = expr.operations(encoding);
     let Ok(Some(first)) = ops.next() else { return Place::Unknown };
     let second = ops.next().ok().flatten();

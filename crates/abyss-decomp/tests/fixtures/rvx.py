@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Encodings of RISC-V instructions outside the vector extension, for the decoder test
 (see build.sh rvx): every compressed instruction, and the opcodes the scalar
-extensions of the RVA23 profile live in.
+extensions of the RVA23 profiles live in, the optional and the privileged ones
+included.
 
   rvx.py words   every encoding worth looking at, as assembler `.insn` lines
   rvx.py pick    stdin: "address<TAB>word<TAB>text" as llvm-objdump printed them;

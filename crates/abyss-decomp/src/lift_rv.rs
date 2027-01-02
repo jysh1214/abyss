@@ -1,4 +1,4 @@
-//! RV64GC semantics.
+//! RV64GC semantics, with the half precision of Zfh.
 
 use crate::dis::Dec;
 use crate::ir::*;
@@ -50,8 +50,296 @@ impl<'a> Lifter<'a> {
     }
 }
 
+/// The float type an instruction works on.
+pub(crate) fn fp_ty(i: &RvInsn) -> Ty {
+    if i.half {
+        Ty::F16
+    } else if i.wide {
+        Ty::F64
+    } else {
+        Ty::F32
+    }
+}
+
+/// What the C library puts after the name of a function for this float type:
+/// `sqrt`, `sqrtf`, `sqrtf16`.
+pub(crate) fn libm_suffix(ty: Ty) -> &'static str {
+    match ty {
+        Ty::F16 => "f16",
+        Ty::F32 => "f",
+        _ => "",
+    }
+}
+
+/// The rounding mode an instruction names for itself, when it is not the one in the
+/// control register (`dyn`, which is what compiled arithmetic uses).
+pub(crate) fn static_rm(rm: u8) -> Option<&'static str> {
+    Some(match rm {
+        0 => "rne",
+        1 => "rtz",
+        2 => "rdn",
+        3 => "rup",
+        4 => "rmm",
+        _ => return None,
+    })
+}
+
+/// The name the length of a vector register in bytes is read under.
+pub(crate) const VLENB: &str = "__vlenb";
+
+/// Does the instruction write a control and status register? `csrrs` and `csrrc`
+/// with nothing to set or clear only read it.
+fn csr_writes(i: &RvInsn) -> bool {
+    match i.op {
+        R::Csrrw | R::Csrrwi => true,
+        R::Csrrs | R::Csrrc => i.rs1 != 0,
+        R::Csrrsi | R::Csrrci => i.imm != 0,
+        _ => false,
+    }
+}
+
+const CSR_FRM: u16 = 0x002;
+const CSR_FCSR: u16 = 0x003;
+const CSR_VXRM: u16 = 0x00a;
+const CSR_VCSR: u16 = 0x00f;
+const CSR_VL: u16 = 0xc20;
+const CSR_VTYPE: u16 = 0xc21;
+const CSR_VLENB: u16 = 0xc22;
+
+/// Does the instruction set the floating-point rounding mode?
+pub(crate) fn writes_frm(i: &RvInsn) -> bool {
+    csr_writes(i) && matches!(i.aux, CSR_FRM | CSR_FCSR)
+}
+
+/// The control and status registers. Most are named operations: `__csrr_x()` reads
+/// one, `__csrw_x(v)` writes it, `__csrs_x(m)` and `__csrc_x(m)` set and clear bits;
+/// `__csrrw_x(v)` and its kin do both and return what was there. Three are values:
+/// `vl` and `vxrm`, which the vector instructions take as operands, and the length of
+/// a vector register.
+fn lift_csr(l: &mut Lifter, i: &RvInsn) {
+    let imm = matches!(i.op, R::Csrrwi | R::Csrrsi | R::Csrrci);
+    let kind = match i.op {
+        R::Csrrw | R::Csrrwi => 'w',
+        R::Csrrs | R::Csrrsi => 's',
+        _ => 'c',
+    };
+    let writes = csr_writes(i);
+    let src = |l: &mut Lifter| {
+        if imm {
+            l.c(Ty::I64, i.imm as u64)
+        } else {
+            l.r_get(i.rs1)
+        }
+    };
+    match i.aux {
+        // What the last vsetvli (or a load that stopped early) set.
+        CSR_VL if !writes => {
+            let v = l.get(LOC_VL);
+            l.r_set(i.rd, v);
+            return;
+        }
+        // The same for the whole run of the program.
+        CSR_VLENB if !writes => {
+            let v = l.intrin(VLENB, Ty::I64, &[]);
+            l.r_set(i.rd, v);
+            return;
+        }
+        // The type setting: a number where it is known here.
+        CSR_VTYPE if !writes => {
+            let v = match l.rvv_type {
+                Some(z) => l.c(Ty::I64, z as u64),
+                None => l.intrin("__vtype", Ty::I64, &[]),
+            };
+            l.r_set(i.rd, v);
+            return;
+        }
+        // The fixed-point rounding mode: two bits, which the instructions that
+        // round by it take as an operand.
+        CSR_VXRM => {
+            let old = l.get(LOC_VXRM);
+            if writes {
+                let s = src(l);
+                let new = match kind {
+                    'w' => s,
+                    's' => l.bin(Op::Or, old, s),
+                    _ => {
+                        let n = l.un(Op::Not, s);
+                        l.bin(Op::And, old, n)
+                    }
+                };
+                let three = l.c(Ty::I64, 3);
+                let new = l.bin(Op::And, new, three);
+                l.set(LOC_VXRM, new);
+            }
+            l.r_set(i.rd, old);
+            return;
+        }
+        _ => {}
+    }
+    let csr = crate::rv::csr_name(i.aux);
+    let name = match (i.aux, writes, i.rd) {
+        (0xc00, false, _) => "__rdcycle".to_string(),
+        (0xc01, false, _) => "__rdtime".to_string(),
+        (0xc02, false, _) => "__rdinstret".to_string(),
+        (_, false, _) => format!("__csrr_{csr}"),
+        (_, true, 0) => format!("__csr{kind}_{csr}"),
+        _ => format!("__csrr{kind}_{csr}"),
+    };
+    let v = if writes {
+        let s = src(l);
+        let v = l.intrin_se(&name, Ty::I64, &[s]);
+        // The rounding modes kept in two of them, for what rounds by them.
+        let field = match i.aux {
+            CSR_FRM => Some((LOC_FRM, 0u64, 7u64)),
+            CSR_FCSR => Some((LOC_FRM, 5, 7)),
+            CSR_VCSR => Some((LOC_VXRM, 1, 3)),
+            _ => None,
+        };
+        if let Some((loc, shift, mask)) = field {
+            let new = if kind == 'w' {
+                let sh = l.c(Ty::I64, shift);
+                let x = l.bin(Op::LShr, s, sh);
+                let m = l.c(Ty::I64, mask);
+                l.bin(Op::And, x, m)
+            } else {
+                l.emit(Op::Clobber(loc), Ty::I64, &[])
+            };
+            l.set(loc, new);
+        }
+        v
+    } else {
+        l.intrin_se(&name, Ty::I64, &[])
+    };
+    l.r_set(i.rd, v);
+}
+
+/// After the slots of the frame are values: the return address pushed on the shadow
+/// stack on the way in and checked against it on the way out (Zicfiss) is what every
+/// function built that way does, like saving the return address in its frame. It is
+/// not shown; any other use of the shadow stack is.
+pub(crate) fn drop_return_guards(f: &mut Func) -> bool {
+    let mut changed = false;
+    for b in 0..f.blocks.len() {
+        for &v in &f.blocks[b].insts.clone() {
+            let Op::IntrinSE(n) = f.op(v) else { continue };
+            let name = f.strs[n as usize].as_str();
+            if !matches!(name, "__sspush" | "__sspopchk") || f.args(v).len() != 1 {
+                continue;
+            }
+            // The link registers as the caller left them.
+            if matches!(f.op(f.arg(v, 0)), Op::Init(1 | 5)) {
+                f.insts[v as usize].op = Op::Nop;
+                f.insts[v as usize].args = Args::new(&[]);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        f.compact();
+    }
+    changed
+}
+
+/// What ends the name of an operation that rounds by the control register, in a
+/// function that sets it: its last operand is the mode, as far as it is known. See
+/// `resolve_rounding`.
+pub(crate) const DYN: &str = "_dyn";
+
+/// The operations that can be named that way.
+const DYN_OPS: [&str; 6] = ["__fadd", "__fsub", "__fmul", "__fdiv", "__fsqrt", "__fma"];
+
+/// How an instruction with rounding mode field `rm` rounds.
+enum Rm {
+    /// By the control register, which the function leaves alone.
+    Default,
+    /// By the mode the instruction names.
+    Own(&'static str),
+    /// By the control register, which the function sets: its value here.
+    Register(V),
+}
+
+fn rounding(l: &mut Lifter, rm: u8) -> Rm {
+    match static_rm(rm) {
+        Some(s) => Rm::Own(s),
+        None if l.uses_frm => Rm::Register(l.get(LOC_FRM)),
+        None => Rm::Default,
+    }
+}
+
+/// After simplification: an operation that rounds by the control register is named
+/// after the mode where the function set a known one, and is the plain operation
+/// where it did not (on entry, after a call, after the old mode is put back).
+pub(crate) fn resolve_rounding(f: &mut Func) -> bool {
+    let all: Vec<V> = f.blocks.iter().flat_map(|b| b.insts.iter().copied()).collect();
+    let mut changed = false;
+    for v in all {
+        let Op::Intrin(n) = f.op(v) else { continue };
+        let name = f.strs[n as usize].clone();
+        let args = f.args(v).to_vec();
+        let Some((&mode, rest)) = args.split_last() else { continue };
+        let scalar = name.strip_suffix(DYN).filter(|b| DYN_OPS.contains(b));
+        if let Some(base) = scalar {
+            // Scalar arithmetic.
+            let known = f.cst(mode).and_then(|k| static_rm(k as u8));
+            match known {
+                Some(rm) => {
+                    let id = f.intern(&format!("{base}_{rm}"));
+                    f.insts[v as usize].op = Op::Intrin(id);
+                }
+                None => {
+                    let ty = f.ty(v);
+                    f.insts[v as usize].op = match base {
+                        "__fadd" => Op::FAdd,
+                        "__fsub" => Op::FSub,
+                        "__fmul" => Op::FMul,
+                        "__fdiv" => Op::FDiv,
+                        "__fsqrt" => Op::FSqrt,
+                        _ => Op::Intrin(f.intern(&format!("fma{}", libm_suffix(ty)))),
+                    };
+                }
+            }
+            f.insts[v as usize].args = Args::new(rest);
+            changed = true;
+        } else if let (Some(base), 2) = (name.strip_prefix("__fcvt_").and_then(|n| n.strip_suffix(DYN)), args.len()) {
+            // A conversion to an integer: named after the mode, or left as rounding
+            // by the control register.
+            if let Some(rm) = f.cst(mode).and_then(|k| static_rm(k as u8)) {
+                f.insts[v as usize].op = match (rm, base.ends_with('u')) {
+                    ("rtz", true) => Op::FToU,
+                    ("rtz", false) => Op::FToS,
+                    _ => Op::Intrin(f.intern(&format!("__fcvt_{base}_{rm}"))),
+                };
+            }
+            f.insts[v as usize].args = Args::new(rest);
+            changed = true;
+        } else if crate::lift_rvv::takes_frm(&name) && args.len() >= 2 {
+            // A vector operation: the mode is in front of the vector length.
+            let at = args.len() - 2;
+            if f.cst(args[at]).and_then(|k| static_rm(k as u8)).is_none() {
+                let id = f.intern(&name.replacen(crate::lift_rvv::RM, "", 1));
+                f.insts[v as usize].op = Op::Intrin(id);
+                let mut rest = args.clone();
+                rest.remove(at);
+                f.insts[v as usize].args = Args::from_vec(rest);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// `half`, `float` or `double`, for the names of conversions.
+pub(crate) fn ty_word(ty: Ty) -> &'static str {
+    match ty {
+        Ty::F16 => "half",
+        Ty::F32 => "float",
+        _ => "double",
+    }
+}
+
 pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>> {
-    let fty = if i.wide { Ty::F64 } else { Ty::F32 };
+    let fty = fp_ty(i);
+    let fsfx = libm_suffix(fty);
     match i.op {
         R::Invalid => return None,
         R::Vector => return crate::lift_rvv::lift_vector(l, i),
@@ -184,6 +472,14 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         | R::Divu
         | R::Rem
         | R::Remu => {
+            // An addition into nothing of one of four registers: the hint that the
+            // next access to memory is not soon followed by another near it
+            // (Zihintntl).
+            if i.op == R::Add && i.rd == 0 && i.rs1 == 0 && (2..=5).contains(&i.rs2) {
+                let name = ["__ntl_p1", "__ntl_pall", "__ntl_s1", "__ntl_all"][i.rs2 as usize - 2];
+                l.intrin_se(name, Ty::Void, &[]);
+                return Some(None);
+            }
             let b = l.r_get(i.rs2);
             let v = if i.op == R::Sub && i.rs1 == 0 {
                 l.un(Op::Neg, b)
@@ -290,11 +586,14 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
                 CallInfo {
                     nint: 7,
                     nfp: 0,
+                    nvec: 0,
+                    nvsig: 0,
                     pruned: false,
                     sig: None,
                     tail: false,
                     target_addr: None,
                     sp_off: None,
+                    sp_vk: 0,
                     known: None,
                 },
             );
@@ -304,30 +603,7 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         R::Ebreak | R::Unimp => {
             l.intrin_se("__builtin_trap", Ty::Void, &[]);
         }
-        // Reading `vl`: what the last vsetvli (or a load that stopped early) set.
-        R::Csrrs if i.aux == 0xc20 && i.rs1 == 0 => {
-            let v = l.get(LOC_VL);
-            l.r_set(i.rd, v);
-        }
-        R::Csrrw | R::Csrrs | R::Csrrc | R::Csrrwi | R::Csrrsi | R::Csrrci => {
-            let csr = crate::rv::csr_name(i.aux);
-            let (kind, imm) = match i.op {
-                R::Csrrw => ("w", false),
-                R::Csrrs => ("s", false),
-                R::Csrrc => ("c", false),
-                R::Csrrwi => ("w", true),
-                R::Csrrsi => ("s", true),
-                _ => ("c", true),
-            };
-            let src = if imm {
-                l.c(Ty::I64, i.imm as u64)
-            } else {
-                l.r_get(i.rs1)
-            };
-            let name = format!("__csrr{kind}_{csr}");
-            let v = l.intrin_se(&name, Ty::I64, &[src]);
-            l.r_set(i.rd, v);
-        }
+        R::Csrrw | R::Csrrs | R::Csrrc | R::Csrrwi | R::Csrrsi | R::Csrrci => lift_csr(l, i),
         R::Lr
         | R::Sc
         | R::Amoswap
@@ -379,19 +655,29 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
             let a = l.r_fget(i.rs1, fty);
             let b = l.r_fget(i.rs2, fty);
             let c = l.r_fget(i.rs3, fty);
-            let name = if i.wide { "fma" } else { "fmaf" };
+            // With a rounding mode of its own the operation is named after it.
+            let (name, mode) = match rounding(l, i.rm) {
+                Rm::Own(rm) => (format!("__fma_{rm}"), None),
+                Rm::Register(m) => (format!("__fma{DYN}"), Some(m)),
+                Rm::Default => (format!("fma{fsfx}"), None),
+            };
+            let name = name.as_str();
+            let fma = |l: &mut Lifter, a: V, b: V, c: V| match mode {
+                Some(m) => l.intrin(name, fty, &[a, b, c, m]),
+                None => l.intrin(name, fty, &[a, b, c]),
+            };
             let v = match i.op {
-                R::Fmadd => l.intrin(name, fty, &[a, b, c]),
+                R::Fmadd => fma(l, a, b, c),
                 R::Fmsub => {
                     let nc = l.emit(Op::FNeg, fty, &[c]);
-                    l.intrin(name, fty, &[a, b, nc])
+                    fma(l, a, b, nc)
                 }
                 R::Fnmsub => {
                     let na = l.emit(Op::FNeg, fty, &[a]);
-                    l.intrin(name, fty, &[na, b, c])
+                    fma(l, na, b, c)
                 }
                 _ => {
-                    let r = l.intrin(name, fty, &[a, b, c]);
+                    let r = fma(l, a, b, c);
                     l.emit(Op::FNeg, fty, &[r])
                 }
             };
@@ -400,18 +686,26 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         R::Fadd | R::Fsub | R::Fmul | R::Fdiv => {
             let a = l.r_fget(i.rs1, fty);
             let b = l.r_fget(i.rs2, fty);
-            let op = match i.op {
-                R::Fadd => Op::FAdd,
-                R::Fsub => Op::FSub,
-                R::Fmul => Op::FMul,
-                _ => Op::FDiv,
+            let (op, what) = match i.op {
+                R::Fadd => (Op::FAdd, "add"),
+                R::Fsub => (Op::FSub, "sub"),
+                R::Fmul => (Op::FMul, "mul"),
+                _ => (Op::FDiv, "div"),
             };
-            let v = l.emit(op, fty, &[a, b]);
+            let v = match rounding(l, i.rm) {
+                Rm::Own(rm) => l.intrin(&format!("__f{what}_{rm}"), fty, &[a, b]),
+                Rm::Register(m) => l.intrin(&format!("__f{what}{DYN}"), fty, &[a, b, m]),
+                Rm::Default => l.emit(op, fty, &[a, b]),
+            };
             l.r_fset(i.rd, v);
         }
         R::Fsqrt => {
             let a = l.r_fget(i.rs1, fty);
-            let v = l.emit(Op::FSqrt, fty, &[a]);
+            let v = match rounding(l, i.rm) {
+                Rm::Own(rm) => l.intrin(&format!("__fsqrt_{rm}"), fty, &[a]),
+                Rm::Register(m) => l.intrin(&format!("__fsqrt{DYN}"), fty, &[a, m]),
+                Rm::Default => l.emit(Op::FSqrt, fty, &[a]),
+            };
             l.r_fset(i.rd, v);
         }
         R::Fsgnj | R::Fsgnjn | R::Fsgnjx => {
@@ -436,14 +730,12 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
                 let a = l.r_fget(i.rs1, fty);
                 let b = l.r_fget(i.rs2, fty);
                 let v = match i.op {
-                    R::Fsgnj => {
-                        l.intrin(if i.wide { "copysign" } else { "copysignf" }, fty, &[a, b])
-                    }
+                    R::Fsgnj => l.intrin(&format!("copysign{fsfx}"), fty, &[a, b]),
                     R::Fsgnjn => {
                         let nb = l.emit(Op::FNeg, fty, &[b]);
-                        l.intrin(if i.wide { "copysign" } else { "copysignf" }, fty, &[a, nb])
+                        l.intrin(&format!("copysign{fsfx}"), fty, &[a, nb])
                     }
-                    _ => l.intrin(if i.wide { "__fsgnjx" } else { "__fsgnjxf" }, fty, &[a, b]),
+                    _ => l.intrin(&format!("__fsgnjx{fsfx}"), fty, &[a, b]),
                 };
                 l.r_fset(i.rd, v);
             }
@@ -451,13 +743,8 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         R::Fmin | R::Fmax => {
             let a = l.r_fget(i.rs1, fty);
             let b = l.r_fget(i.rs2, fty);
-            let name = match (i.op, i.wide) {
-                (R::Fmin, true) => "fmin",
-                (R::Fmin, false) => "fminf",
-                (_, true) => "fmax",
-                _ => "fmaxf",
-            };
-            let v = l.intrin(name, fty, &[a, b]);
+            let name = format!("{}{fsfx}", if i.op == R::Fmin { "fmin" } else { "fmax" });
+            let v = l.intrin(&name, fty, &[a, b]);
             l.r_fset(i.rd, v);
         }
         R::FcvtToInt => {
@@ -480,7 +767,12 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
                         .next()
                         .unwrap_or("dyn")
                 );
-                l.intrin(&name, ity, &[a])
+                // Rounded as the control register says: in a function that sets it,
+                // the mode it holds here comes along, to name the conversion by.
+                match rounding(l, i.rm) {
+                    Rm::Register(m) => l.intrin(&name, ity, &[a, m]),
+                    _ => l.intrin(&name, ity, &[a]),
+                }
             };
             l.r_set(i.rd, v);
         }
@@ -493,13 +785,26 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
             };
             let a = l.r_get(i.rs1);
             let a = l.zx(a, ity);
-            let v = l.emit(if unsigned { Op::UToF } else { Op::SToF }, fty, &[a]);
+            // Every 32-bit integer is a double exactly; any other conversion rounds,
+            // and says so when it does not round the way the control register says.
+            let exact = fty == Ty::F64 && ity == Ty::I32;
+            let v = match static_rm(i.rm) {
+                Some(rm) if !exact => {
+                    let a = if unsigned { l.zx(a, Ty::I64) } else { l.sx(a, Ty::I64) };
+                    l.intrin(&format!("__to_{}_{rm}", ty_word(fty)), fty, &[a])
+                }
+                _ => l.emit(if unsigned { Op::UToF } else { Op::SToF }, fty, &[a]),
+            };
             l.r_fset(i.rd, v);
         }
         R::FcvtFF => {
             let from = if i.wide { Ty::F32 } else { Ty::F64 };
             let a = l.r_fget(i.rs1, from);
-            let v = l.emit(Op::FConv, fty, &[a]);
+            // Widening is exact.
+            let v = match static_rm(i.rm) {
+                Some(rm) if !i.wide => l.intrin(&format!("__to_float_{rm}"), fty, &[a]),
+                _ => l.emit(Op::FConv, fty, &[a]),
+            };
             l.r_fset(i.rd, v);
         }
         R::FmvToInt => {
@@ -527,7 +832,7 @@ pub(crate) fn lift_insn(l: &mut Lifter, i: &RvInsn, d: &Dec) -> Option<Option<V>
         }
         R::Fclass => {
             let a = l.r_fget(i.rs1, fty);
-            let v = l.intrin(if i.wide { "__fclass" } else { "__fclassf" }, Ty::I64, &[a]);
+            let v = l.intrin(&format!("__fclass{fsfx}"), Ty::I64, &[a]);
             l.r_set(i.rd, v);
         }
     }

@@ -79,7 +79,19 @@ pub(crate) struct Lin {
     /// Constant part came from an `Addr` or `StackAddr`.
     pub base_addr: bool,
     pub stack: Option<i64>,
+    /// How many times the length of a RISC-V vector register in bytes (`vlenb`, the
+    /// same wherever it is read) is part of the value.
+    pub vlenb: i64,
     pub terms: Vec<(V, i64)>,
+}
+
+/// `v` as a place in the frame: (offset from the entry stack pointer, multiple of the
+/// length of a vector register on top of it). RISC-V frames that hold vectors are
+/// laid out in both.
+pub(crate) fn frame_address(f: &Func, v: V) -> Option<(i64, i64)> {
+    let lin = linear(f, v);
+    let base = lin.stack?;
+    lin.terms.is_empty().then_some((base.wrapping_add(lin.c), lin.vlenb))
 }
 
 pub(crate) fn linear(f: &Func, v: V) -> Lin {
@@ -109,6 +121,11 @@ fn lin_rec(f: &Func, v: V, k: i64, l: &mut Lin, depth: u32) {
             }
         }
         Op::StackAddr(o) if k == 1 && l.stack.is_none() => l.stack = Some(o),
+        Op::VStackAddr(o, n) if k == 1 && l.stack.is_none() => {
+            l.stack = Some(o as i64);
+            l.vlenb = l.vlenb.wrapping_add(n as i64);
+        }
+        Op::Intrin(n) if f.strs[n as usize] == crate::lift_rv::VLENB => l.vlenb = l.vlenb.wrapping_add(k),
         Op::Add => {
             lin_rec(f, f.arg(v, 0), k, l, depth + 1);
             lin_rec(f, f.arg(v, 1), k, l, depth + 1);
@@ -117,6 +134,7 @@ fn lin_rec(f: &Func, v: V, k: i64, l: &mut Lin, depth: u32) {
             lin_rec(f, f.arg(v, 0), k, l, depth + 1);
             lin_rec(f, f.arg(v, 1), k.wrapping_neg(), l, depth + 1);
         }
+        Op::Neg => lin_rec(f, f.arg(v, 0), k.wrapping_neg(), l, depth + 1),
         Op::Mul => match f.cst(f.arg(v, 1)) {
             Some(c) => lin_rec(f, f.arg(v, 0), k.wrapping_mul(c as i64), l, depth + 1),
             None => add_term(l, v, k),
@@ -134,6 +152,9 @@ struct Simp<'a> {
     pre: Vec<V>,
     changed: bool,
     addr: u64,
+    /// The function reads the length of a RISC-V vector register: its frame may have
+    /// a part laid out in that.
+    vlenb: bool,
 }
 
 impl<'a> Simp<'a> {
@@ -196,6 +217,19 @@ impl<'a> Simp<'a> {
             | Op::AShr => {
                 if !ty.is_int() {
                     return None;
+                }
+                // A place in a frame with vectors in it: one leaf, however many
+                // steps the code takes to get there.
+                if self.vlenb && ty == Ty::I64 && matches!(op, Op::Add | Op::Sub) {
+                    if let Some((o, k)) = frame_address(self.f, v) {
+                        if let (Ok(o32), Ok(k32)) = (i32::try_from(o), i32::try_from(k)) {
+                            return Some(if k == 0 {
+                                self.mk(Op::StackAddr(o), ty, &[])
+                            } else {
+                                self.mk(Op::VStackAddr(o32, k32), ty, &[])
+                            });
+                        }
+                    }
                 }
                 self.arith(v, op, ty, a, b)
             }
@@ -472,6 +506,15 @@ impl<'a> Simp<'a> {
                     _ => None,
                 }
             }
+            // Sixteen bits stored are the same bits whatever they are taken for: a
+            // half float, the other sixteen-bit format or an integer.
+            Op::Store if n == 2 && self.f.op(b) == Op::Bitcast && sixteen(self.f.ty(b)) => {
+                let x = self.f.arg(b, 0);
+                if sixteen(self.f.ty(x)) {
+                    self.set(v, Op::Store, &[a, x]);
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -506,6 +549,7 @@ impl<'a> Simp<'a> {
             (Op::Const(a), Op::Const(b)) => a == b,
             (Op::Addr(a), Op::Addr(b)) => a == b,
             (Op::StackAddr(a), Op::StackAddr(b)) => a == b,
+            (Op::VStackAddr(a, k), Op::VStackAddr(b, n)) => a == b && k == n,
             _ => false,
         }
     }
@@ -597,6 +641,12 @@ impl<'a> Simp<'a> {
                     Op::And if (c as i64) < 0 && (c as i64) >= -4096 => return Some(a),
                     _ => {}
                 }
+            }
+        }
+        // The same realignment of a stack pointer in a frame with vectors in it.
+        if let (Op::VStackAddr(..), Op::And, Some(c)) = (self.f.op(a), op, cb) {
+            if (c as i64) < 0 && (c as i64) >= -4096 {
+                return Some(a);
             }
         }
         match op {
@@ -1127,6 +1177,51 @@ impl<'a> Simp<'a> {
     }
 }
 
+fn sixteen(t: Ty) -> bool {
+    matches!(t, Ty::I16 | Ty::F16 | Ty::BF16)
+}
+
+/// Sixteen bits loaded as one type and only ever looked at as another (a half float
+/// as its bits, or as the other sixteen-bit float format) are loaded as that.
+pub(crate) fn retype_loads(f: &mut Func) -> bool {
+    let n = f.insts.len();
+    let mut users: Vec<Vec<V>> = vec![Vec::new(); n];
+    let mut term_used = vec![false; n];
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for &v in &b.insts {
+            for &a in f.insts[v as usize].args.as_slice() {
+                if a != NOV {
+                    users[a as usize].push(v);
+                }
+            }
+        }
+        for u in f.term_uses(bi as B) {
+            term_used[u as usize] = true;
+        }
+    }
+    let mut changed = false;
+    for v in 0..n as V {
+        if f.fwd[v as usize] != v || f.op(v) != Op::Load || !sixteen(f.ty(v)) || term_used[v as usize] {
+            continue;
+        }
+        let us = &users[v as usize];
+        let Some(&first) = us.first() else { continue };
+        let to = f.ty(first);
+        if to == f.ty(v) || !sixteen(to) || !us.iter().all(|&u| f.op(u) == Op::Bitcast && f.ty(u) == to) {
+            continue;
+        }
+        f.insts[v as usize].ty = to;
+        for u in us.clone() {
+            f.replace(u, v);
+        }
+        changed = true;
+    }
+    if changed {
+        f.compact();
+    }
+    changed
+}
+
 /// Vector registers are typed by what is in them. A phi and the entry value of a
 /// register start out 128 bits wide: give the entry values the width of the widest
 /// register the function names, and each phi the width of its widest input.
@@ -1175,6 +1270,7 @@ fn cse_able(op: Op) -> bool {
         Op::Const(_)
             | Op::Addr(_)
             | Op::StackAddr(_)
+            | Op::VStackAddr(..)
             | Op::Add
             | Op::Sub
             | Op::Mul
@@ -1219,12 +1315,14 @@ fn cse_able(op: Op) -> bool {
 pub(crate) fn simplify(f: &mut Func) -> bool {
     let mut any = false;
     let rpo = f.rpo.clone();
+    let vlenb = f.strs.iter().any(|s| s == crate::lift_rv::VLENB);
     for _round in 0..24 {
         let mut s = Simp {
             f,
             pre: Vec::new(),
             changed: false,
             addr: 0,
+            vlenb,
         };
         let mut cse: HashMap<(Op, Ty, [V; 3]), V> = HashMap::new();
         for &b in &rpo {

@@ -234,6 +234,8 @@ fn riscv_o2_matches_objdump() {
 fn riscv_rva23_fixtures_match_objdump() {
     check_fixture("q_rv_rva23");
     check_fixture("b_rv_rva23");
+    // With the optional scalar extensions on.
+    check_fixture("b_rv_rva23opt");
 }
 
 /// Whole `.text` of a static libc. Needs `ABYSS_DECOMP_CORPUS` (see `build.sh corpus`).
@@ -303,6 +305,20 @@ fn riscv_alias_spelling() {
         (&[0x53, 0x05, 0x16, 0xf2], "fli.d fa0, 0.5"),
         (&[0x0f, 0x00, 0x00, 0x01], "pause"),
         (&[0x33, 0x00, 0x20, 0x00], "ntl.p1"),
+        // What the profile leaves optional, and what only a kernel executes.
+        (&[0x17, 0x10, 0x00, 0x00], "lpad 1"),
+        (&[0x33, 0x95, 0xc5, 0x0a], "clmul a0, a1, a2"),
+        (&[0x2f, 0x25, 0xb6, 0x28], "amocas.w a0, a1, (a2)"),
+        (&[0x2f, 0x15, 0xb6, 0x00], "amoadd.h a0, a1, (a2)"),
+        (&[0x2f, 0x35, 0xb6, 0x48], "ssamoswap.d a0, a1, (a2)"),
+        (&[0x53, 0xf5, 0xc5, 0x04], "fadd.h fa0, fa1, fa2"),
+        (&[0x53, 0x05, 0x18, 0xf4], "fli.h fa0, 1.0"),
+        (&[0x53, 0xf5, 0x85, 0x44], "fcvt.bf16.s fa0, fa1, dyn"),
+        (&[0x73, 0xc5, 0x05, 0x60], "hlv.b a0, (a1)"),
+        (&[0x73, 0xc0, 0xa5, 0x6e], "hsv.d a0, (a1)"),
+        (&[0x73, 0x00, 0xb5, 0x16], "sinval.vma a0, a1"),
+        (&[0x77, 0x22, 0x81, 0xa2], "vaesem.vv v4, v8"),
+        (&[0x57, 0x62, 0x85, 0x32], "vclmul.vx v4, v8, a0"),
     ];
     for (bytes, want) in cases {
         let ins = disassemble(Arch::Riscv64, bytes, 0x1000);
@@ -343,6 +359,14 @@ fn riscv_rva23_matches_objdump() {
     for m in ["sh2add.uw", "cpop", "bexti", "czero.nez", "c.zext.b", "c.mop.3", "fli.d", "fcvt.s.h", "cbo.zero", "wrs.nto"] {
         assert!(names.contains(m), "{m}");
     }
+    // And what it leaves optional (Zbc, Zfh, Zabha, Zacas, Zfbfmin, Zicfiss), and what
+    // the supervisor profile requires (H, Svinval).
+    for m in [
+        "clmulr", "fmadd.h", "fli.h", "fcvt.lu.h", "amomaxu.b", "amocas.h", "amocas.q.aqrl", "fcvt.s.bf16",
+        "ssamoswap.w", "hlvx.wu", "hsv.b", "hfence.gvma", "sinval.vma", "sfence.inval.ir", "hinval.vvma",
+    ] {
+        assert!(names.contains(m), "{m}");
+    }
 }
 
 /// The vector extension: every mnemonic, a few encodings of each, and a sample of the
@@ -364,6 +388,14 @@ fn riscv_vector_matches_objdump() {
         names.insert(want.split(' ').next().unwrap_or("").to_string());
     }
     assert!(n > 2500 && unknown > 500 && names.len() > 600, "{n} {unknown} {}", names.len());
+    // Among them what the profile leaves optional: cryptography, carry-less
+    // multiplication and the other sixteen-bit float format.
+    for m in [
+        "vaesz.vs", "vaeskf2.vi", "vsha2cl.vv", "vghsh.vv", "vgmul.vv", "vsm4r.vs", "vsm3c.vi", "vclmulh.vx",
+        "vfwmaccbf16.vf", "vfncvtbf16.f.f.w", "vfwcvtbf16.f.f.v",
+    ] {
+        assert!(names.contains(m), "{m}");
+    }
 }
 
 #[test]

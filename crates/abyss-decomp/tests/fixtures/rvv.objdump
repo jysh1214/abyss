@@ -28,11 +28,15 @@
 00057427	vse64.v v8, (a0), v0.t
 00057487	vle64.v v9, (a0), v0.t
 000574a7	vse64.v v9, (a0), v0.t
+00355427	<unknown>
 0045f657	vsetvli a2, a1, 0x4
-00856507	<unknown>
-00b50407	<unknown>
+00850477	<unknown>
+0092d477	<unknown>
+0095f477	<unknown>
+009b6457	<unknown>
+00a56477	<unknown>
 00c5f657	vsetvli a2, a1, 0xc
-00e56457	<unknown>
+00d56427	<unknown>
 01050407	vle8ff.v v8, (a0), v0.t
 01050487	vle8ff.v v9, (a0), v0.t
 01055407	vle16ff.v v8, (a0), v0.t
@@ -41,7 +45,9 @@
 01056487	vle32ff.v v9, (a0), v0.t
 01057407	vle64ff.v v8, (a0), v0.t
 01057487	vle64ff.v v9, (a0), v0.t
-01850427	<unknown>
+01156457	<unknown>
+01755407	<unknown>
+01d50477	<unknown>
 02000057	vadd.vv v0, v0, v0
 02000257	vadd.vv v4, v0, v0
 02001057	vfadd.vv v0, v0, v0
@@ -58,6 +64,7 @@
 02050427	vse8.v v8, (a0)
 02050487	vle8.v v9, (a0)
 020504a7	vse8.v v9, (a0)
+02053477	<unknown>
 02055407	vle16.v v8, (a0)
 02055427	vse16.v v8, (a0)
 02055487	vle16.v v9, (a0)
@@ -70,7 +77,7 @@
 02057427	vse64.v v8, (a0)
 02057487	vle64.v v9, (a0)
 020574a7	vse64.v v9, (a0)
-02350427	<unknown>
+02557407	<unknown>
 02850407	vl1re8.v v8, (a0)
 02850427	vs1r.v v8, (a0)
 02850487	vl1re8.v v9, (a0)
@@ -81,22 +88,26 @@
 02856487	vl1re32.v v9, (a0)
 02857407	vl1re64.v v8, (a0)
 02857487	vl1re64.v v9, (a0)
-02956507	<unknown>
+02910477	<unknown>
+02955fa7	<unknown>
+02999477	<unknown>
+029ef477	<unknown>
 02b50407	vlm.v v8, (a0)
 02b50427	vsm.v v8, (a0)
 02b50487	vlm.v v9, (a0)
 02b504a7	vsm.v v9, (a0)
-02d55427	<unknown>
+02d50507	<unknown>
 03050407	vle8ff.v v8, (a0)
 03050487	vle8ff.v v9, (a0)
 03055407	vle16ff.v v8, (a0)
 03055487	vle16ff.v v9, (a0)
 03056407	vle32ff.v v8, (a0)
 03056487	vle32ff.v v9, (a0)
+030564a7	<unknown>
 03057407	vle64ff.v v8, (a0)
 03057487	vle64ff.v v9, (a0)
-03450427	<unknown>
-03e57427	<unknown>
+03650477	<unknown>
+03b57407	<unknown>
 04000057	vandn.vv v0, v0, v0, v0.t
 04000257	vandn.vv v4, v0, v0, v0.t
 04001057	vfredusum.vs v0, v0, v0, v0.t
@@ -105,6 +116,7 @@
 04002257	vredand.vs v4, v0, v0, v0.t
 04004057	vandn.vx v0, v0, zero, v0.t
 04004257	vandn.vx v4, v0, zero, v0.t
+04004ff7	<unknown>
 04050407	vluxei8.v v8, (a0), v0, v0.t
 04050427	vsuxei8.v v8, (a0), v0, v0.t
 04050487	vluxei8.v v9, (a0), v0, v0.t
@@ -121,14 +133,20 @@
 04057427	vsuxei64.v v8, (a0), v0, v0.t
 04057487	vluxei64.v v9, (a0), v0, v0.t
 040574a7	vsuxei64.v v9, (a0), v0, v0.t
-04966457	<unknown>
-05753457	<unknown>
+04553477	<unknown>
+0491a477	<unknown>
+04960477	<unknown>
+049a6477	<unknown>
+049ed477	<unknown>
+05054477	<unknown>
+05953457	<unknown>
 06000057	vandn.vv v0, v0, v0
 06000257	vandn.vv v4, v0, v0
 06001057	vfredusum.vs v0, v0, v0
 06001257	vfredusum.vs v4, v0, v0
 06002057	vredand.vs v0, v0, v0
 06002257	vredand.vs v4, v0, v0
+06003277	<unknown>
 06004057	vandn.vx v0, v0, zero
 06004257	vandn.vx v4, v0, zero
 06050407	vluxei8.v v8, (a0), v0
@@ -147,14 +165,20 @@
 06057427	vsuxei64.v v8, (a0), v0
 06057487	vluxei64.v v9, (a0), v0
 060574a7	vsuxei64.v v9, (a0), v0
-06935457	<unknown>
-07056457	<unknown>
+06457477	<unknown>
+06916457	<unknown>
+0695d457	<unknown>
+069a3477	<unknown>
+069ea477	<unknown>
+07050477	<unknown>
+07856477	<unknown>
 08000057	vsub.vv v0, v0, v0, v0.t
 08000257	vsub.vv v4, v0, v0, v0.t
 08001057	vfsub.vv v0, v0, v0, v0.t
 08001257	vfsub.vv v4, v0, v0, v0.t
 08002057	vredor.vs v0, v0, v0, v0.t
 08002257	vredor.vs v4, v0, v0, v0.t
+08002277	<unknown>
 08004057	vsub.vx v0, v0, zero, v0.t
 08004257	vsub.vx v4, v0, zero, v0.t
 08005057	vfsub.vf v0, v0, ft0, v0.t
@@ -175,7 +199,13 @@
 08057427	vsse64.v v8, (a0), zero, v0.t
 08057487	vlse64.v v9, (a0), zero, v0.t
 080574a7	vsse64.v v9, (a0), zero, v0.t
-08943457	<unknown>
+08553477	<unknown>
+08921477	<unknown>
+0896e477	<unknown>
+089bc477	<unknown>
+08b52477	<unknown>
+09457477	<unknown>
+09e55477	<unknown>
 0a000057	vsub.vv v0, v0, v0
 0a000257	vsub.vv v4, v0, v0
 0a001057	vfsub.vv v0, v0, v0
@@ -186,7 +216,6 @@
 0a004257	vsub.vx v4, v0, zero
 0a005057	vfsub.vf v0, v0, ft0
 0a005257	vfsub.vf v4, v0, ft0
-0a006057	<unknown>
 0a050407	vlse8.v v8, (a0), zero
 0a050427	vsse8.v v8, (a0), zero
 0a050487	vlse8.v v9, (a0), zero
@@ -203,7 +232,13 @@
 0a057427	vsse64.v v8, (a0), zero
 0a057487	vlse64.v v9, (a0), zero
 0a0574a7	vsse64.v v9, (a0), zero
-0ac53457	<unknown>
+0a253457	<unknown>
+0a908477	<unknown>
+0a956457	<unknown>
+0a9a3477	<unknown>
+0a9f1477	<unknown>
+0b156477	<unknown>
+0bb54477	<unknown>
 0c001057	vfredosum.vs v0, v0, v0, v0.t
 0c001257	vfredosum.vs v4, v0, v0, v0.t
 0c002057	vredxor.vs v0, v0, v0, v0.t
@@ -212,6 +247,7 @@
 0c003257	vrsub.vi v4, v0, 0x0, v0.t
 0c004057	vrsub.vx v0, v0, zero, v0.t
 0c004257	vrsub.vx v4, v0, zero, v0.t
+0c00e077	<unknown>
 0c050407	vloxei8.v v8, (a0), v0, v0.t
 0c050427	vsoxei8.v v8, (a0), v0, v0.t
 0c050487	vloxei8.v v9, (a0), v0, v0.t
@@ -228,8 +264,13 @@
 0c057427	vsoxei64.v v8, (a0), v0, v0.t
 0c057487	vloxei64.v v9, (a0), v0, v0.t
 0c0574a7	vsoxei64.v v9, (a0), v0, v0.t
-0c915457	<unknown>
-0cc56457	<unknown>
+0c755477	<unknown>
+0c92c477	<unknown>
+0c972477	<unknown>
+0c9b8477	<unknown>
+0c9ff477	<unknown>
+0d256457	<unknown>
+0db55457	<unknown>
 0e001057	vfredosum.vs v0, v0, v0
 0e001257	vfredosum.vs v4, v0, v0
 0e002057	vredxor.vs v0, v0, v0
@@ -238,6 +279,7 @@
 0e003257	vrsub.vi v4, v0, 0x0
 0e004057	vrsub.vx v0, v0, zero
 0e004257	vrsub.vx v4, v0, zero
+0e00b077	<unknown>
 0e050407	vloxei8.v v8, (a0), v0
 0e050427	vsoxei8.v v8, (a0), v0
 0e050487	vloxei8.v v9, (a0), v0
@@ -254,8 +296,13 @@
 0e057427	vsoxei64.v v8, (a0), v0
 0e057487	vloxei64.v v9, (a0), v0
 0e0574a7	vsoxei64.v v9, (a0), v0
-0e750457	<unknown>
-0e9e5457	<unknown>
+0e751477	<unknown>
+0e928457	<unknown>
+0e96e477	<unknown>
+0e9b5477	<unknown>
+0e9fc477	<unknown>
+0f252477	<unknown>
+0fb50477	<unknown>
 10000057	vminu.vv v0, v0, v0, v0.t
 10000257	vminu.vv v4, v0, v0, v0.t
 10001057	vfmin.vv v0, v0, v0, v0.t
@@ -266,12 +313,18 @@
 10004257	vminu.vx v4, v0, zero, v0.t
 10005057	vfmin.vf v0, v0, ft0, v0.t
 10005257	vfmin.vf v4, v0, ft0, v0.t
-10050fa7	<unknown>
-10753457	<unknown>
-10956457	<unknown>
-10b56507	<unknown>
-11050fa7	<unknown>
-11755427	<unknown>
+1000a077	<unknown>
+10256407	<unknown>
+10840477	<unknown>
+10916457	<unknown>
+10955627	<unknown>
+10991477	<unknown>
+109de477	<unknown>
+10b56f87	<unknown>
+10e57427	<unknown>
+11255427	<unknown>
+11757427	<unknown>
+11d53457	<unknown>
 12000057	vminu.vv v0, v0, v0
 12000257	vminu.vv v4, v0, v0
 12001057	vfmin.vv v0, v0, v0
@@ -282,27 +335,39 @@
 12004257	vminu.vx v4, v0, zero
 12005057	vfmin.vf v0, v0, ft0
 12005257	vfmin.vf v4, v0, ft0
-12050427	<unknown>
-12655427	<unknown>
-12955507	<unknown>
-12b55627	<unknown>
-13050427	<unknown>
-13656427	<unknown>
+1200e077	<unknown>
+12257477	<unknown>
+12845477	<unknown>
+1291b457	<unknown>
+12956477	<unknown>
+12996457	<unknown>
+129e3477	<unknown>
+12b574a7	<unknown>
+12f52477	<unknown>
+13257407	<unknown>
+13852477	<unknown>
+13d56407	<unknown>
 14000057	vmin.vv v0, v0, v0, v0.t
 14000257	vmin.vv v4, v0, v0, v0.t
 14001057	vfredmin.vs v0, v0, v0, v0.t
 14001257	vfredmin.vs v4, v0, v0, v0.t
 14002057	vredmin.vs v0, v0, v0, v0.t
 14002257	vredmin.vs v4, v0, v0, v0.t
-14003257	<unknown>
 14004057	vmin.vx v0, v0, zero, v0.t
 14004257	vmin.vx v4, v0, zero, v0.t
-14456427	<unknown>
-1491e457	<unknown>
-149b6457	<unknown>
-14d50507	<unknown>
-150574a7	<unknown>
-15953457	<unknown>
+14050407	<unknown>
+14257407	<unknown>
+14757477	<unknown>
+14911477	<unknown>
+14950fa7	<unknown>
+14981477	<unknown>
+149c7477	<unknown>
+14b50407	<unknown>
+14d55fa7	<unknown>
+15056527	<unknown>
+15553457	<unknown>
+15a54477	<unknown>
+15eeeff7	<unknown>
 16000057	vmin.vv v0, v0, v0
 16000257	vmin.vv v4, v0, v0
 16001057	vfredmin.vs v0, v0, v0
@@ -311,29 +376,40 @@
 16002257	vredmin.vs v4, v0, v0
 16004057	vmin.vx v0, v0, zero
 16004257	vmin.vx v4, v0, zero
-16050627	<unknown>
-16655407	<unknown>
-1694e457	<unknown>
-169e6457	<unknown>
-16d56407	<unknown>
-17250407	<unknown>
-17a57407	<unknown>
+16056487	<unknown>
+16455457	<unknown>
+16850f87	<unknown>
+16928477	<unknown>
+16957477	<unknown>
+16998477	<unknown>
+169de477	<unknown>
+16b56487	<unknown>
+16e55407	<unknown>
+17157407	<unknown>
+17657477	<unknown>
+17c50427	<unknown>
 18000057	vmaxu.vv v0, v0, v0, v0.t
 18000257	vmaxu.vv v4, v0, v0, v0.t
 18001057	vfmax.vv v0, v0, v0, v0.t
 18001257	vfmax.vv v4, v0, v0, v0.t
 18002057	vredmaxu.vs v0, v0, v0, v0.t
 18002257	vredmaxu.vs v4, v0, v0, v0.t
+18003257	<unknown>
 18004057	vmaxu.vx v0, v0, zero, v0.t
 18004257	vmaxu.vx v4, v0, zero, v0.t
 18005057	vfmax.vf v0, v0, ft0, v0.t
 18005257	vfmax.vf v4, v0, ft0, v0.t
-18056627	<unknown>
-18850f87	<unknown>
-1895e457	<unknown>
-18c55427	<unknown>
-19056627	<unknown>
-19955427	<unknown>
+182180f7	<unknown>
+18657407	<unknown>
+18905477	<unknown>
+18950487	<unknown>
+18980477	<unknown>
+189ce457	<unknown>
+18b55407	<unknown>
+18d57527	<unknown>
+19153477	<unknown>
+19656457	<unknown>
+19c50477	<unknown>
 1a000057	vmaxu.vv v0, v0, v0
 1a000257	vmaxu.vv v4, v0, v0
 1a001057	vfmax.vv v0, v0, v0
@@ -342,14 +418,20 @@
 1a002257	vredmaxu.vs v4, v0, v0
 1a004057	vmaxu.vx v0, v0, zero
 1a004257	vmaxu.vx v4, v0, zero
+1a004ff7	<unknown>
 1a005057	vfmax.vf v0, v0, ft0
 1a005257	vfmax.vf v4, v0, ft0
-1a056407	<unknown>
-1a850407	<unknown>
-1a9574a7	<unknown>
-1ab57607	<unknown>
-1b056407	<unknown>
-1b856427	<unknown>
+1a21d0f7	<unknown>
+1a751477	<unknown>
+1a90a477	<unknown>
+1a950f87	<unknown>
+1a985477	<unknown>
+1a9d3457	<unknown>
+1ab55527	<unknown>
+1ae50427	<unknown>
+1b156427	<unknown>
+1b750427	<unknown>
+1bc55407	<unknown>
 1c000057	vmax.vv v0, v0, v0, v0.t
 1c000257	vmax.vv v4, v0, v0, v0.t
 1c001057	vfredmax.vs v0, v0, v0, v0.t
@@ -358,13 +440,19 @@
 1c002257	vredmax.vs v4, v0, v0, v0.t
 1c004057	vmax.vx v0, v0, zero, v0.t
 1c004257	vmax.vx v4, v0, zero, v0.t
-1c050fa7	<unknown>
-1c655457	<unknown>
-1c950427	<unknown>
-1c9ed457	<unknown>
-1cd56457	<unknown>
-1d253457	<unknown>
-1db50407	<unknown>
+1c005ff7	<unknown>
+1c21d0d7	<unknown>
+1c657407	<unknown>
+1c902477	<unknown>
+1c948477	<unknown>
+1c972477	<unknown>
+1c9b8477	<unknown>
+1c9fe477	<unknown>
+1cd50527	<unknown>
+1d053477	<unknown>
+1d451477	<unknown>
+1d953457	<unknown>
+1de54477	<unknown>
 1e000057	vmax.vv v0, v0, v0
 1e000257	vmax.vv v4, v0, v0
 1e001057	vfredmax.vs v0, v0, v0
@@ -373,13 +461,19 @@
 1e002257	vredmax.vs v4, v0, v0
 1e004057	vmax.vx v0, v0, zero
 1e004257	vmax.vx v4, v0, zero
-1e056507	<unknown>
-1e845457	<unknown>
-1e955627	<unknown>
-1ea57427	<unknown>
-1ed57fa7	<unknown>
-1f357407	<unknown>
-1fc56427	<unknown>
+1e051477	<unknown>
+1e355407	<unknown>
+1e847477	<unknown>
+1e919477	<unknown>
+1e9554a7	<unknown>
+1e989477	<unknown>
+1e9cf477	<unknown>
+1eb51477	<unknown>
+1ed56f87	<unknown>
+1f057527	<unknown>
+1f557407	<unknown>
+1fa57477	<unknown>
+1ff55427	<unknown>
 20001057	vfsgnj.vv v0, v0, v0, v0.t
 20001257	vfsgnj.vv v4, v0, v0, v0.t
 20002057	vaaddu.vv v0, v0, v0, v0.t
@@ -404,20 +498,26 @@
 20057427	vsseg2e64.v v8, (a0), v0.t
 20057487	vlseg2e64.v v9, (a0), v0.t
 200574a7	vsseg2e64.v v9, (a0), v0.t
-20455427	<unknown>
-2091b457	<unknown>
-209b3457	<unknown>
-20d50487	<unknown>
+20250457	<unknown>
+20751477	<unknown>
+20906477	<unknown>
+2094c477	<unknown>
+20976477	<unknown>
+209bc477	<unknown>
+20a52477	<unknown>
+20d52477	<unknown>
 21050407	vlseg2e8ff.v v8, (a0), v0.t
 21050487	vlseg2e8ff.v v9, (a0), v0.t
 21055407	vlseg2e16ff.v v8, (a0), v0.t
 21055487	vlseg2e16ff.v v9, (a0), v0.t
 21056407	vlseg2e32ff.v v8, (a0), v0.t
 21056487	vlseg2e32ff.v v9, (a0), v0.t
+210564a7	<unknown>
 21057407	vlseg2e64ff.v v8, (a0), v0.t
 21057487	vlseg2e64ff.v v9, (a0), v0.t
-21250427	<unknown>
-21a57427	<unknown>
+21555427	<unknown>
+21a56407	<unknown>
+21f51477	<unknown>
 22001057	vfsgnj.vv v0, v0, v0
 22001257	vfsgnj.vv v4, v0, v0
 22002057	vaaddu.vv v0, v0, v0
@@ -442,7 +542,8 @@
 22057427	vsseg2e64.v v8, (a0)
 22057487	vlseg2e64.v v9, (a0)
 220574a7	vsseg2e64.v v9, (a0)
-22257407	<unknown>
+2221d0f7	<unknown>
+22657477	<unknown>
 22850407	vl2re8.v v8, (a0)
 22850427	vs2r.v v8, (a0)
 22850507	vl2re8.v v10, (a0)
@@ -453,9 +554,12 @@
 22856507	vl2re32.v v10, (a0)
 22857407	vl2re64.v v8, (a0)
 22857507	vl2re64.v v10, (a0)
-22910457	<unknown>
-229a8457	<unknown>
-22c57427	<unknown>
+2290d477	<unknown>
+22950507	<unknown>
+2297d477	<unknown>
+229c4457	<unknown>
+22a56477	<unknown>
+22d55507	<unknown>
 23050407	vlseg2e8ff.v v8, (a0)
 23050487	vlseg2e8ff.v v9, (a0)
 23055407	vlseg2e16ff.v v8, (a0)
@@ -464,8 +568,10 @@
 23056487	vlseg2e32ff.v v9, (a0)
 23057407	vlseg2e64ff.v v8, (a0)
 23057487	vlseg2e64ff.v v9, (a0)
-23156427	<unknown>
-23a55427	<unknown>
+23150407	<unknown>
+23650457	<unknown>
+23b51477	<unknown>
+23f56427	<unknown>
 24000057	vand.vv v0, v0, v0, v0.t
 24000257	vand.vv v4, v0, v0, v0.t
 24001057	vfsgnjn.vv v0, v0, v0, v0.t
@@ -496,6 +602,11 @@
 24057427	vsuxseg2ei64.v v8, (a0), v0, v0.t
 24057487	vluxseg2ei64.v v9, (a0), v0, v0.t
 240574a7	vsuxseg2ei64.v v9, (a0), v0, v0.t
+24654477	<unknown>
+2493d477	<unknown>
+2499e477	<unknown>
+249ff477	<unknown>
+25650477	<unknown>
 26000057	vand.vv v0, v0, v0
 26000257	vand.vv v4, v0, v0
 26001057	vfsgnjn.vv v0, v0, v0
@@ -503,6 +614,7 @@
 26002057	vaadd.vv v0, v0, v0
 26002257	vaadd.vv v4, v0, v0
 26003057	vand.vi v0, v0, 0x0
+26003077	<unknown>
 26003257	vand.vi v4, v0, 0x0
 26004057	vand.vx v0, v0, zero
 26004257	vand.vx v4, v0, zero
@@ -526,6 +638,11 @@
 26057427	vsuxseg2ei64.v v8, (a0), v0
 26057487	vluxseg2ei64.v v9, (a0), v0
 260574a7	vsuxseg2ei64.v v9, (a0), v0
+26842477	<unknown>
+2694b477	<unknown>
+269ac477	<unknown>
+26b55477	<unknown>
+27756477	<unknown>
 28000057	vor.vv v0, v0, v0, v0.t
 28000257	vor.vv v4, v0, v0, v0.t
 28001057	vfsgnjx.vv v0, v0, v0, v0.t
@@ -540,6 +657,7 @@
 28005257	vfsgnjx.vf v4, v0, ft0, v0.t
 28006057	vasubu.vx v0, v0, zero, v0.t
 28006257	vasubu.vx v4, v0, zero, v0.t
+28007ff7	<unknown>
 28050407	vlsseg2e8.v v8, (a0), zero, v0.t
 28050427	vssseg2e8.v v8, (a0), zero, v0.t
 28050487	vlsseg2e8.v v9, (a0), zero, v0.t
@@ -556,6 +674,11 @@
 28057427	vssseg2e64.v v8, (a0), zero, v0.t
 28057487	vlsseg2e64.v v9, (a0), zero, v0.t
 280574a7	vssseg2e64.v v9, (a0), zero, v0.t
+28850477	<unknown>
+28959477	<unknown>
+289ba477	<unknown>
+28d53477	<unknown>
+29954477	<unknown>
 2a000057	vor.vv v0, v0, v0
 2a000257	vor.vv v4, v0, v0
 2a001057	vfsgnjx.vv v0, v0, v0
@@ -576,6 +699,7 @@
 2a0504a7	vssseg2e8.v v9, (a0), zero
 2a055407	vlsseg2e16.v v8, (a0), zero
 2a055427	vssseg2e16.v v8, (a0), zero
+2a055477	<unknown>
 2a055487	vlsseg2e16.v v9, (a0), zero
 2a0554a7	vssseg2e16.v v9, (a0), zero
 2a056407	vlsseg2e32.v v8, (a0), zero
@@ -586,6 +710,11 @@
 2a057427	vssseg2e64.v v8, (a0), zero
 2a057487	vlsseg2e64.v v9, (a0), zero
 2a0574a7	vssseg2e64.v v9, (a0), zero
+2a906477	<unknown>
+2a967477	<unknown>
+2a9c8477	<unknown>
+2af51477	<unknown>
+2bb52477	<unknown>
 2c000057	vxor.vv v0, v0, v0, v0.t
 2c000257	vxor.vv v4, v0, v0, v0.t
 2c002057	vasub.vv v0, v0, v0, v0.t
@@ -612,8 +741,13 @@
 2c057427	vsoxseg2ei64.v v8, (a0), v0, v0.t
 2c057487	vloxseg2ei64.v v9, (a0), v0, v0.t
 2c0574a7	vsoxseg2ei64.v v9, (a0), v0, v0.t
-2c909457	<unknown>
-2db55457	<unknown>
+2c151457	<unknown>
+2c84e077	<unknown>
+2c944477	<unknown>
+2c991477	<unknown>
+2c9df477	<unknown>
+2cf55457	<unknown>
+2d952477	<unknown>
 2e000057	vxor.vv v0, v0, v0
 2e000257	vxor.vv v4, v0, v0
 2e002057	vasub.vv v0, v0, v0
@@ -622,6 +756,7 @@
 2e003257	vxor.vi v4, v0, 0x0
 2e004057	vxor.vx v0, v0, zero
 2e004257	vxor.vx v4, v0, zero
+2e005257	<unknown>
 2e006057	vasub.vx v0, v0, zero
 2e006257	vasub.vx v4, v0, zero
 2e050407	vloxseg2ei8.v v8, (a0), v0
@@ -640,54 +775,93 @@
 2e057427	vsoxseg2ei64.v v8, (a0), v0
 2e057487	vloxseg2ei64.v v9, (a0), v0
 2e0574a7	vsoxseg2ei64.v v9, (a0), v0
-2e9d9457	<unknown>
+2e655477	<unknown>
+2e92b477	<unknown>
+2e979457	<unknown>
+2e9c6477	<unknown>
+2ec54477	<unknown>
+2f651477	<unknown>
+2feefff7	<unknown>
 30000057	vrgather.vv v0, v0, v0, v0.t
 30000257	vrgather.vv v4, v0, v0, v0.t
+30002057	vclmul.vv v0, v0, v0, v0.t
+30002257	vclmul.vv v4, v0, v0, v0.t
 30003057	vrgather.vi v0, v0, 0x0, v0.t
 30003257	vrgather.vi v4, v0, 0x0, v0.t
 30004057	vrgather.vx v0, v0, zero, v0.t
 30004257	vrgather.vx v4, v0, zero, v0.t
-30056457	<unknown>
-30751457	<unknown>
-30946457	<unknown>
-309b9457	<unknown>
-30c55427	<unknown>
-31055fa7	<unknown>
-31752457	<unknown>
-31f50407	<unknown>
+30006057	vclmul.vx v0, v0, zero, v0.t
+30006257	vclmul.vx v4, v0, zero, v0.t
+30057607	<unknown>
+30555477	<unknown>
+30856527	<unknown>
+30941457	<unknown>
+3096e477	<unknown>
+309bc477	<unknown>
+30a56407	<unknown>
+30d55527	<unknown>
+31056527	<unknown>
+31555427	<unknown>
+31a57427	<unknown>
+31f56427	<unknown>
 32000057	vrgather.vv v0, v0, v0
 32000257	vrgather.vv v4, v0, v0
+32002057	vclmul.vv v0, v0, v0
+32002257	vclmul.vv v4, v0, v0
 32003057	vrgather.vi v0, v0, 0x0
 32003257	vrgather.vi v4, v0, 0x0
 32004057	vrgather.vx v0, v0, zero
 32004257	vrgather.vx v4, v0, zero
-32256457	<unknown>
-32856487	<unknown>
-32957527	<unknown>
-32a56427	<unknown>
-32d574a7	<unknown>
-33257407	<unknown>
-33a57427	<unknown>
-340504a7	<unknown>
-34450457	<unknown>
-34855fa7	<unknown>
-34950507	<unknown>
-34996457	<unknown>
-34a53457	<unknown>
-34d55fa7	<unknown>
-35057f87	<unknown>
-35753457	<unknown>
-35d56457	<unknown>
-36056487	<unknown>
-36556457	<unknown>
-36903457	<unknown>
-369564a7	<unknown>
-369b3457	<unknown>
-36b55407	<unknown>
-36e51457	<unknown>
-37255427	<unknown>
-37950407	<unknown>
-37f50407	<unknown>
+32006057	vclmul.vx v0, v0, zero
+32006257	vclmul.vx v4, v0, zero
+32150477	<unknown>
+32557477	<unknown>
+32857427	<unknown>
+32945477	<unknown>
+32973477	<unknown>
+329c1457	<unknown>
+32b50407	<unknown>
+32d56427	<unknown>
+33057427	<unknown>
+33557407	<unknown>
+33b51477	<unknown>
+34000077	<unknown>
+34002057	vclmulh.vv v0, v0, v0, v0.t
+34002257	vclmulh.vv v4, v0, v0, v0.t
+34006057	vclmulh.vx v0, v0, zero, v0.t
+34006257	vclmulh.vx v4, v0, zero, v0.t
+340574a7	<unknown>
+34455477	<unknown>
+34850427	<unknown>
+3491b477	<unknown>
+34951457	<unknown>
+3497a477	<unknown>
+349b5477	<unknown>
+349f1477	<unknown>
+34c50407	<unknown>
+34f50457	<unknown>
+35251457	<unknown>
+35656477	<unknown>
+35b54457	<unknown>
+35f54457	<unknown>
+36002057	vclmulh.vv v0, v0, v0
+36002257	vclmulh.vv v4, v0, v0
+36006057	vclmulh.vx v0, v0, zero
+36006257	vclmulh.vx v4, v0, zero
+36056477	<unknown>
+36450427	<unknown>
+36848077	<unknown>
+36913477	<unknown>
+3694f477	<unknown>
+36972477	<unknown>
+369ad477	<unknown>
+369e9477	<unknown>
+36b56f87	<unknown>
+36e54477	<unknown>
+37155427	<unknown>
+37651457	<unknown>
+37a56477	<unknown>
+37eedfd7	<unknown>
 38000057	vrgatherei16.vv v0, v0, v0, v0.t
 38000257	vrgatherei16.vv v4, v0, v0, v0.t
 38003057	vslideup.vi v0, v0, 0x0, v0.t
@@ -698,12 +872,18 @@
 38005257	vfslide1up.vf v4, v0, ft0, v0.t
 38006057	vslide1up.vx v0, v0, zero, v0.t
 38006257	vslide1up.vx v4, v0, zero, v0.t
-38450407	<unknown>
-3892a457	<unknown>
-38a55407	<unknown>
-38d57627	<unknown>
-39451457	<unknown>
-39d57427	<unknown>
+380564a7	<unknown>
+38457407	<unknown>
+38855487	<unknown>
+38935477	<unknown>
+38962477	<unknown>
+389b1457	<unknown>
+389fe477	<unknown>
+38d50f87	<unknown>
+39055487	<unknown>
+39456427	<unknown>
+39a50477	<unknown>
+39eefff7	<unknown>
 3a000057	vrgatherei16.vv v0, v0, v0
 3a000257	vrgatherei16.vv v4, v0, v0
 3a003057	vslideup.vi v0, v0, 0x0
@@ -714,12 +894,18 @@
 3a005257	vfslide1up.vf v4, v0, ft0
 3a006057	vslide1up.vx v0, v0, zero
 3a006257	vslide1up.vx v4, v0, zero
-3a351457	<unknown>
-3a90a457	<unknown>
-3a9f1457	<unknown>
-3ad56fa7	<unknown>
-3b355407	<unknown>
-3bd50427	<unknown>
+3a056fa7	<unknown>
+3a551457	<unknown>
+3a855f87	<unknown>
+3a93a457	<unknown>
+3a968477	<unknown>
+3a9b5477	<unknown>
+3aa51477	<unknown>
+3ad53477	<unknown>
+3b055f87	<unknown>
+3b550427	<unknown>
+3ba54477	<unknown>
+3bf52457	<unknown>
 3c003057	vslidedown.vi v0, v0, 0x0, v0.t
 3c003257	vslidedown.vi v4, v0, 0x0, v0.t
 3c004057	vslidedown.vx v0, v0, zero, v0.t
@@ -728,30 +914,41 @@
 3c005257	vfslide1down.vf v4, v0, ft0, v0.t
 3c006057	vslide1down.vx v0, v0, zero, v0.t
 3c006257	vslide1down.vx v4, v0, zero, v0.t
-3c2180d7	<unknown>
-3c855fa7	<unknown>
-3c960457	<unknown>
-3cb564a7	<unknown>
-3d0504a7	<unknown>
-3d651457	<unknown>
-3dee9fd7	<unknown>
+3c057407	<unknown>
+3c457477	<unknown>
+3c854477	<unknown>
+3c92d477	<unknown>
+3c957fa7	<unknown>
+3c99d477	<unknown>
+3c9e3477	<unknown>
+3cb57407	<unknown>
+3ce57407	<unknown>
+3d251477	<unknown>
+3d752477	<unknown>
+3dc54477	<unknown>
 3e003057	vslidedown.vi v0, v0, 0x0
 3e003257	vslidedown.vi v4, v0, 0x0
+3e003277	<unknown>
 3e004057	vslidedown.vx v0, v0, zero
 3e004257	vslidedown.vx v4, v0, zero
 3e005057	vfslide1down.vf v0, v0, ft0
 3e005257	vfslide1down.vf v4, v0, ft0
 3e006057	vslide1down.vx v0, v0, zero
 3e006257	vslide1down.vx v4, v0, zero
-3e352457	<unknown>
-3e857627	<unknown>
-3e990457	<unknown>
-3ec50427	<unknown>
-3f055fa7	<unknown>
-3f757427	<unknown>
+3e2190d7	<unknown>
+3e655477	<unknown>
+3e857f87	<unknown>
+3e944477	<unknown>
+3e96e477	<unknown>
+3e9b4477	<unknown>
+3e9fa477	<unknown>
+3ed50457	<unknown>
+3f050f87	<unknown>
+3f357477	<unknown>
+3f950427	<unknown>
+3fe50477	<unknown>
 40000057	vadc.vvm v0, v0, v0, v0
 40000257	vadc.vvm v4, v0, v0, v0
-40002fd7	<unknown>
 40003057	vadc.vim v0, v0, 0x0, v0
 40003257	vadc.vim v4, v0, 0x0, v0
 40004057	vadc.vxm v0, v0, zero, v0
@@ -760,6 +957,7 @@
 40050427	vsseg3e8.v v8, (a0), v0.t
 40050487	vlseg3e8.v v9, (a0), v0.t
 400504a7	vsseg3e8.v v9, (a0), v0.t
+40052457	<unknown>
 40055407	vlseg3e16.v v8, (a0), v0.t
 40055427	vsseg3e16.v v8, (a0), v0.t
 40055487	vlseg3e16.v v9, (a0), v0.t
@@ -772,12 +970,16 @@
 40057427	vsseg3e64.v v8, (a0), v0.t
 40057487	vlseg3e64.v v9, (a0), v0.t
 400574a7	vsseg3e64.v v9, (a0), v0.t
-40755457	<unknown>
-4094e457	<unknown>
+40456477	<unknown>
+40850f87	<unknown>
+40924477	<unknown>
+40956457	<unknown>
 40982457	vcpop.m s0, v9, v0.t
 4098a457	vfirst.m s0, v9, v0.t
-409c5457	<unknown>
-40c57427	<unknown>
+4098c477	<unknown>
+409cd457	<unknown>
+40b50407	<unknown>
+40d55607	<unknown>
 41050407	vlseg3e8ff.v v8, (a0), v0.t
 41050487	vlseg3e8ff.v v9, (a0), v0.t
 41055407	vlseg3e16ff.v v8, (a0), v0.t
@@ -786,8 +988,10 @@
 41056487	vlseg3e32ff.v v9, (a0), v0.t
 41057407	vlseg3e64ff.v v8, (a0), v0.t
 41057487	vlseg3e64ff.v v9, (a0), v0.t
-41155407	<unknown>
-41955427	<unknown>
+41057627	<unknown>
+41556457	<unknown>
+41a55477	<unknown>
+41eeefd7	<unknown>
 42001057	vfmv.f.s ft0, v0
 42001257	vfmv.f.s ft4, v0
 42002057	vmv.x.s zero, v0
@@ -798,7 +1002,6 @@
 42006257	vmv.s.x v4, zero
 42050407	vlseg3e8.v v8, (a0)
 42050427	vsseg3e8.v v8, (a0)
-42050457	<unknown>
 42050487	vlseg3e8.v v9, (a0)
 420504a7	vsseg3e8.v v9, (a0)
 42055407	vlseg3e16.v v8, (a0)
@@ -813,24 +1016,31 @@
 42057427	vsseg3e64.v v8, (a0)
 42057487	vlseg3e64.v v9, (a0)
 420574a7	vsseg3e64.v v9, (a0)
-42656407	<unknown>
-42914457	<unknown>
-42957f87	<unknown>
+42155477	<unknown>
+42551477	<unknown>
+42850477	<unknown>
+42919457	<unknown>
+4294c477	<unknown>
+4296b457	<unknown>
 42982457	vcpop.m s0, v9
 4298a457	vfirst.m s0, v9
-429c6457	<unknown>
-42b56527	<unknown>
-42f53457	<unknown>
+429a0457	<unknown>
+429d3477	<unknown>
+42a55457	<unknown>
+42d50f87	<unknown>
 43050407	vlseg3e8ff.v v8, (a0)
 43050487	vlseg3e8ff.v v9, (a0)
+43050fa7	<unknown>
 43055407	vlseg3e16ff.v v8, (a0)
 43055487	vlseg3e16ff.v v9, (a0)
 43056407	vlseg3e32ff.v v8, (a0)
 43056487	vlseg3e32ff.v v9, (a0)
 43057407	vlseg3e64ff.v v8, (a0)
 43057487	vlseg3e64ff.v v9, (a0)
-43550407	<unknown>
-43b55407	<unknown>
+43357477	<unknown>
+43851457	<unknown>
+43c53477	<unknown>
+43f57477	<unknown>
 44000057	vmadc.vvm v0, v0, v0, v0
 44000257	vmadc.vvm v4, v0, v0, v0
 44003057	vmadc.vim v0, v0, 0x0, v0
@@ -853,15 +1063,21 @@
 44057427	vsuxseg3ei64.v v8, (a0), v0, v0.t
 44057487	vluxseg3ei64.v v9, (a0), v0, v0.t
 440574a7	vsuxseg3ei64.v v9, (a0), v0, v0.t
-44155457	<unknown>
-4496e457	<unknown>
-45051457	<unknown>
+44350477	<unknown>
+44901457	<unknown>
+44941477	<unknown>
+44982457	<unknown>
+449c2477	<unknown>
+44a53477	<unknown>
+45254477	<unknown>
+45a55457	<unknown>
 46000057	vmadc.vv v0, v0, v0
 46000257	vmadc.vv v4, v0, v0
 46003057	vmadc.vi v0, v0, 0x0
 46003257	vmadc.vi v4, v0, 0x0
 46004057	vmadc.vx v0, v0, zero
 46004257	vmadc.vx v4, v0, zero
+46004ff7	<unknown>
 46050407	vluxseg3ei8.v v8, (a0), v0
 46050427	vsuxseg3ei8.v v8, (a0), v0
 46050487	vluxseg3ei8.v v9, (a0), v0
@@ -878,9 +1094,14 @@
 46057427	vsuxseg3ei64.v v8, (a0), v0
 46057487	vluxseg3ei64.v v9, (a0), v0
 460574a7	vsuxseg3ei64.v v9, (a0), v0
-46252457	<unknown>
-4697d457	<unknown>
-47156457	<unknown>
+46456457	<unknown>
+4690e477	<unknown>
+4694f477	<unknown>
+46990477	<unknown>
+469d1457	<unknown>
+46c51477	<unknown>
+47452457	<unknown>
+47c52477	<unknown>
 48000057	vsbc.vvm v0, v0, v0, v0
 48000257	vsbc.vvm v4, v0, v0, v0
 48001057	vfcvt.xu.f.v v0, v0, v0.t
@@ -888,6 +1109,7 @@
 48004057	vsbc.vxm v0, v0, zero, v0
 48004257	vsbc.vxm v4, v0, zero, v0
 48009057	vfcvt.x.f.v v0, v0, v0.t
+4800b077	<unknown>
 48050407	vlsseg3e8.v v8, (a0), zero, v0.t
 48050427	vssseg3e8.v v8, (a0), zero, v0.t
 48050487	vlsseg3e8.v v9, (a0), zero, v0.t
@@ -910,7 +1132,7 @@
 48152457	vbrev.v v8, v1, v0.t
 482190d7	vfcvt.f.x.v v1, v2, v0.t
 4821a0d7	vsext.vf8 v1, v2, v0.t
-48556457	<unknown>
+48752477	<unknown>
 48841457	vfwcvt.xu.f.v v8, v8, v0.t
 48842457	vbrev8.v v8, v8, v0.t
 48849057	vfwcvt.x.f.v v0, v8, v0.t
@@ -921,6 +1143,7 @@
 48919457	vfcvt.f.x.v v8, v9, v0.t
 4891a457	vsext.vf8 v8, v9, v0.t
 48922457	vzext.vf4 v8, v9, v0.t
+48926457	<unknown>
 4892a457	vsext.vf4 v8, v9, v0.t
 48931457	vfcvt.rtz.xu.f.v v8, v9, v0.t
 48932457	vzext.vf2 v8, v9, v0.t
@@ -933,7 +1156,9 @@
 48959457	vfwcvt.f.x.v v8, v9, v0.t
 48961457	vfwcvt.f.f.v v8, v9, v0.t
 48962457	vclz.v v8, v9, v0.t
+48969457	vfwcvtbf16.f.f.v v8, v9, v0.t
 4896a457	vctz.v v8, v9, v0.t
+4896b477	<unknown>
 48971457	vfwcvt.rtz.xu.f.v v8, v9, v0.t
 48972457	vcpop.v v8, v9, v0.t
 48979457	vfwcvt.rtz.x.f.v v8, v9, v0.t
@@ -943,10 +1168,15 @@
 48999457	vfncvt.f.x.w v8, v9, v0.t
 489a1457	vfncvt.f.f.w v8, v9, v0.t
 489a9457	vfncvt.rod.f.f.w v8, v9, v0.t
+489ad457	<unknown>
 489b1457	vfncvt.rtz.xu.f.w v8, v9, v0.t
-489b5457	<unknown>
 489b9457	vfncvt.rtz.x.f.w v8, v9, v0.t
-49b53457	<unknown>
+489e9457	vfncvtbf16.f.f.w v8, v9, v0.t
+489ea477	<unknown>
+48f55477	<unknown>
+49854477	<unknown>
+49ee9fd7	vfncvtbf16.f.f.w v31, v30, v0.t
+4a000257	<unknown>
 4a001057	vfcvt.xu.f.v v0, v0
 4a001257	vfcvt.xu.f.v v4, v0
 4a009057	vfcvt.x.f.v v0, v0
@@ -972,11 +1202,12 @@
 4a152457	vbrev.v v8, v1
 4a2190d7	vfcvt.f.x.v v1, v2
 4a21a0d7	vsext.vf8 v1, v2
+4a253457	<unknown>
 4a841457	vfwcvt.xu.f.v v8, v8
 4a842457	vbrev8.v v8, v8
 4a849057	vfwcvt.x.f.v v0, v8
 4a84a057	vrev8.v v0, v8
-4a84d057	<unknown>
+4a84e057	<unknown>
 4a909457	vfcvt.x.f.v v8, v9
 4a911457	vfcvt.f.xu.v v8, v9
 4a912457	vzext.vf8 v8, v9
@@ -984,6 +1215,7 @@
 4a91a457	vsext.vf8 v8, v9
 4a922457	vzext.vf4 v8, v9
 4a92a457	vsext.vf4 v8, v9
+4a92f477	<unknown>
 4a931457	vfcvt.rtz.xu.f.v v8, v9
 4a932457	vzext.vf2 v8, v9
 4a939457	vfcvt.rtz.x.f.v v8, v9
@@ -995,25 +1227,32 @@
 4a959457	vfwcvt.f.x.v v8, v9
 4a961457	vfwcvt.f.f.v v8, v9
 4a962457	vclz.v v8, v9
+4a969457	vfwcvtbf16.f.f.v v8, v9
 4a96a457	vctz.v v8, v9
+4a96b457	<unknown>
 4a971457	vfwcvt.rtz.xu.f.v v8, v9
 4a972457	vcpop.v v8, v9
 4a979457	vfwcvt.rtz.x.f.v v8, v9
 4a981457	vfncvt.xu.f.w v8, v9
-4a984457	<unknown>
 4a989457	vfncvt.x.f.w v8, v9
 4a991457	vfncvt.f.xu.w v8, v9
 4a999457	vfncvt.f.x.w v8, v9
 4a9a1457	vfncvt.f.f.w v8, v9
+4a9a3457	<unknown>
 4a9a9457	vfncvt.rod.f.f.w v8, v9
 4a9b1457	vfncvt.rtz.xu.f.w v8, v9
 4a9b9457	vfncvt.rtz.x.f.w v8, v9
-4a9fb457	<unknown>
-4bc55457	<unknown>
+4a9d8477	<unknown>
+4a9e9457	vfncvtbf16.f.f.w v8, v9
+4ab56477	<unknown>
+4b353457	<unknown>
+4ba56457	<unknown>
+4bee9fd7	vfncvtbf16.f.f.w v31, v30
 4c000057	vmsbc.vvm v0, v0, v0, v0
 4c000257	vmsbc.vvm v4, v0, v0, v0
 4c001057	vfsqrt.v v0, v0, v0.t
 4c001257	vfsqrt.v v4, v0, v0.t
+4c003277	<unknown>
 4c004057	vmsbc.vxm v0, v0, zero, v0
 4c004257	vmsbc.vxm v4, v0, zero, v0
 4c050407	vloxseg3ei8.v v8, (a0), v0, v0.t
@@ -1032,19 +1271,24 @@
 4c057427	vsoxseg3ei64.v v8, (a0), v0, v0.t
 4c057487	vloxseg3ei64.v v9, (a0), v0, v0.t
 4c0574a7	vsoxseg3ei64.v v9, (a0), v0, v0.t
-4c852457	<unknown>
+4c356477	<unknown>
+4c903457	<unknown>
 4c921457	vfrsqrt7.v v8, v9, v0.t
 4c929457	vfrec7.v v8, v9, v0.t
+4c940477	<unknown>
+4c97b477	<unknown>
 4c981457	vfclass.v v8, v9, v0.t
-4c99b457	<unknown>
-4d056457	<unknown>
+4c9b8477	<unknown>
+4c9f3477	<unknown>
+4cf57477	<unknown>
+4d753457	<unknown>
+4de56477	<unknown>
 4e000057	vmsbc.vv v0, v0, v0
 4e000257	vmsbc.vv v4, v0, v0
 4e001057	vfsqrt.v v0, v0
 4e001257	vfsqrt.v v4, v0
 4e004057	vmsbc.vx v0, v0, zero
 4e004257	vmsbc.vx v4, v0, zero
-4e00e057	<unknown>
 4e050407	vloxseg3ei8.v v8, (a0), v0
 4e050427	vsoxseg3ei8.v v8, (a0), v0
 4e050487	vloxseg3ei8.v v9, (a0), v0
@@ -1061,108 +1305,156 @@
 4e057427	vsoxseg3ei64.v v8, (a0), v0
 4e057487	vloxseg3ei64.v v9, (a0), v0
 4e0574a7	vsoxseg3ei64.v v9, (a0), v0
+4e154477	<unknown>
+4e840477	<unknown>
 4e921457	vfrsqrt7.v v8, v9
+4e925457	<unknown>
 4e929457	vfrec7.v v8, v9
-4e93e457	<unknown>
+4e961477	<unknown>
 4e981457	vfclass.v v8, v9
-4e9db457	<unknown>
-4f856457	<unknown>
+4e99d477	<unknown>
+4e9d9477	<unknown>
+4ec55457	<unknown>
+4f451457	<unknown>
+4fb54477	<unknown>
 50000057	vror.vv v0, v0, v0, v0.t
 50000257	vror.vv v4, v0, v0, v0.t
 50003057	vror.vi v0, v0, 0x0, v0.t
 50003257	vror.vi v4, v0, 0x0, v0.t
 50004057	vror.vx v0, v0, zero, v0.t
 50004257	vror.vx v4, v0, zero, v0.t
+50005ff7	<unknown>
 5000a057	vmsbf.m v0, v0, v0.t
-50057627	<unknown>
 5021a0d7	vmsif.m v1, v2, v0.t
-5084e057	<unknown>
+5021b0f7	<unknown>
+50655427	<unknown>
+50857477	<unknown>
 5090a457	vmsbf.m v8, v9, v0.t
 50912457	vmsof.m v8, v9, v0.t
 5091a457	vmsif.m v8, v9, v0.t
-50955487	<unknown>
+5093d457	<unknown>
+50962477	<unknown>
 50982457	viota.m v8, v9, v0.t
-509e2457	<unknown>
-50d55457	<unknown>
-51057fa7	<unknown>
-51950407	<unknown>
+509a4477	<unknown>
+509e5457	<unknown>
+50b56527	<unknown>
+50e55407	<unknown>
+51156427	<unknown>
+51655457	<unknown>
+51b54477	<unknown>
+51f56407	<unknown>
 52000057	vror.vv v0, v0, v0
 52000257	vror.vv v4, v0, v0
 52003057	vror.vi v0, v0, 0x0
 52003257	vror.vi v4, v0, 0x0
 52004057	vror.vx v0, v0, zero
 52004257	vror.vx v4, v0, zero
-52006057	<unknown>
 5200a057	vmsbf.m v0, v0
+52057477	<unknown>
 5221a0d7	vmsif.m v1, v2
-52456427	<unknown>
+52457407	<unknown>
+52850fa7	<unknown>
 5290a457	vmsbf.m v8, v9
-5290d457	<unknown>
 52912457	vmsof.m v8, v9
 5291a457	vmsif.m v8, v9
+52926477	<unknown>
+52956507	<unknown>
 52982457	viota.m v8, v9
-52985457	<unknown>
-52b56407	<unknown>
-52f56427	<unknown>
-53550427	<unknown>
-53d51457	<unknown>
+5298e457	<unknown>
+529ce477	<unknown>
+52b50487	<unknown>
+52d55fa7	<unknown>
+53056487	<unknown>
+53457427	<unknown>
+53956457	<unknown>
+53e55477	<unknown>
 54000057	vrol.vv v0, v0, v0, v0.t
 54000257	vrol.vv v4, v0, v0, v0.t
 54004057	vrol.vx v0, v0, zero, v0.t
 54004257	vrol.vx v4, v0, zero, v0.t
-54057fa7	<unknown>
-54850407	<unknown>
-54955427	<unknown>
-549dd457	<unknown>
-54d52457	<unknown>
-55057607	<unknown>
-55856457	<unknown>
+54050f87	<unknown>
+54350477	<unknown>
+54757477	<unknown>
+5490d477	<unknown>
+5494e457	<unknown>
+54974477	<unknown>
+549b5457	<unknown>
+549f5477	<unknown>
+54c55407	<unknown>
+54f56427	<unknown>
+55257477	<unknown>
+55756477	<unknown>
+55c56407	<unknown>
 56000057	vrol.vv v0, v0, v0
 56000257	vrol.vv v4, v0, v0
 56004057	vrol.vx v0, v0, zero
+56004077	<unknown>
 56004257	vrol.vx v4, v0, zero
-56005057	<unknown>
-56452457	<unknown>
-56901457	<unknown>
-56972457	<unknown>
-56b55457	<unknown>
-56e57427	<unknown>
-57455407	<unknown>
-57c55427	<unknown>
-58055607	<unknown>
-58553457	<unknown>
-58857607	<unknown>
-58955627	<unknown>
-589ab457	<unknown>
-58b50627	<unknown>
-58d57607	<unknown>
-59250427	<unknown>
-59855427	<unknown>
-59ee8fd7	<unknown>
+56156457	<unknown>
+56650407	<unknown>
+56856487	<unknown>
+56934477	<unknown>
+5695a457	<unknown>
+5699a477	<unknown>
+569db477	<unknown>
+56b554a7	<unknown>
+56d57527	<unknown>
+57150407	<unknown>
+57557407	<unknown>
+57a56427	<unknown>
+57eefff7	<unknown>
+58053457	<unknown>
+58257407	<unknown>
+58750457	<unknown>
+58857477	<unknown>
+5892e477	<unknown>
+58956477	<unknown>
+58981457	<unknown>
+589b4477	<unknown>
+589e8477	<unknown>
+58b55f87	<unknown>
+58d57507	<unknown>
+59057427	<unknown>
+59456457	<unknown>
+59950407	<unknown>
+59d51477	<unknown>
+5a003057	<unknown>
 5a150407	<unknown>
-5a750407	<unknown>
-5a918457	<unknown>
-5a959457	<unknown>
-5a9c8457	<unknown>
-5ab56607	<unknown>
+5a455427	<unknown>
+5a849077	<unknown>
+5a910457	<unknown>
+5a943477	<unknown>
+5a962457	<unknown>
+5a995477	<unknown>
+5a9c9477	<unknown>
+5a9fd457	<unknown>
+5ac55457	<unknown>
 5af54457	<unknown>
-5b356427	<unknown>
-5ba51457	<unknown>
+5b252457	<unknown>
+5b654477	<unknown>
+5ba56407	<unknown>
+5be57427	<unknown>
 5c000057	vmerge.vvm v0, v0, v0, v0
 5c000257	vmerge.vvm v4, v0, v0, v0
-5c002057	<unknown>
 5c003057	vmerge.vim v0, v0, 0x0, v0
 5c003257	vmerge.vim v4, v0, 0x0, v0
 5c004057	vmerge.vxm v0, v0, zero, v0
 5c004257	vmerge.vxm v4, v0, zero, v0
 5c005057	vfmerge.vfm v0, v0, ft0, v0
 5c005257	vfmerge.vfm v4, v0, ft0, v0
-5c457407	<unknown>
-5c922457	<unknown>
-5c9ba457	<unknown>
-5cd50607	<unknown>
-5d057527	<unknown>
-5d955407	<unknown>
+5c052457	<unknown>
+5c355427	<unknown>
+5c849057	<unknown>
+5c91a457	<unknown>
+5c955527	<unknown>
+5c98a457	<unknown>
+5c9d1457	<unknown>
+5cb52457	<unknown>
+5cd57407	<unknown>
+5d057627	<unknown>
+5d557477	<unknown>
+5db50427	<unknown>
+5df55477	<unknown>
 5e000057	vmv.v.v v0, v0
 5e000257	vmv.v.v v4, v0
 5e002057	vcompress.vm v0, v0, v0
@@ -1173,15 +1465,20 @@
 5e004257	vmv.v.x v4, zero
 5e005057	vfmv.v.f v0, ft0
 5e005257	vfmv.v.f v4, ft0
-5e055487	<unknown>
-5e555407	<unknown>
-5e904457	<unknown>
-5e957507	<unknown>
-5e9d1457	<unknown>
-5ec50457	<unknown>
-5f051457	<unknown>
-5f555407	<unknown>
-5fc54457	<unknown>
+5e057fa7	<unknown>
+5e456427	<unknown>
+5e84e057	<unknown>
+5e916477	<unknown>
+5e94e457	<unknown>
+5e96e477	<unknown>
+5e9a6457	<unknown>
+5e9dd477	<unknown>
+5eb53457	<unknown>
+5ed564a7	<unknown>
+5f056487	<unknown>
+5f455427	<unknown>
+5f857477	<unknown>
+5fd53477	<unknown>
 60000057	vmseq.vv v0, v0, v0, v0.t
 60000257	vmseq.vv v4, v0, v0, v0.t
 60001057	vmfeq.vv v0, v0, v0, v0.t
@@ -1192,6 +1489,7 @@
 60004257	vmseq.vx v4, v0, zero, v0.t
 60005057	vmfeq.vf v0, v0, ft0, v0.t
 60005257	vmfeq.vf v4, v0, ft0, v0.t
+60006fd7	<unknown>
 60050407	vlseg4e8.v v8, (a0), v0.t
 60050427	vsseg4e8.v v8, (a0), v0.t
 60050487	vlseg4e8.v v9, (a0), v0.t
@@ -1208,20 +1506,25 @@
 60057427	vsseg4e64.v v8, (a0), v0.t
 60057487	vlseg4e64.v v9, (a0), v0.t
 600574a7	vsseg4e64.v v9, (a0), v0.t
-60357407	<unknown>
-60926457	<unknown>
-60a52457	<unknown>
-60d57527	<unknown>
+60455407	<unknown>
+60852477	<unknown>
+60930477	<unknown>
+6095e457	<unknown>
+609ab477	<unknown>
+609f9477	<unknown>
+60d50477	<unknown>
 61050407	vlseg4e8ff.v v8, (a0), v0.t
 61050487	vlseg4e8ff.v v9, (a0), v0.t
 61055407	vlseg4e16ff.v v8, (a0), v0.t
 61055487	vlseg4e16ff.v v9, (a0), v0.t
+610554a7	<unknown>
 61056407	vlseg4e32ff.v v8, (a0), v0.t
 61056487	vlseg4e32ff.v v9, (a0), v0.t
 61057407	vlseg4e64ff.v v8, (a0), v0.t
 61057487	vlseg4e64ff.v v9, (a0), v0.t
-61650407	<unknown>
-61f56407	<unknown>
+61555407	<unknown>
+61a57407	<unknown>
+61f56427	<unknown>
 62000057	vmseq.vv v0, v0, v0
 62000257	vmseq.vv v4, v0, v0
 62001057	vmfeq.vv v0, v0, v0
@@ -1250,6 +1553,8 @@
 62057427	vsseg4e64.v v8, (a0)
 62057487	vlseg4e64.v v9, (a0)
 620574a7	vsseg4e64.v v9, (a0)
+62351477	<unknown>
+6284e057	<unknown>
 62850407	vl4re8.v v8, (a0)
 62850427	vs4r.v v8, (a0)
 62850607	vl4re8.v v12, (a0)
@@ -1258,11 +1563,13 @@
 62855607	vl4re16.v v12, (a0)
 62856407	vl4re32.v v8, (a0)
 62856607	vl4re32.v v12, (a0)
-62856f87	<unknown>
 62857407	vl4re64.v v8, (a0)
 62857607	vl4re64.v v12, (a0)
-62b50607	<unknown>
-62f55427	<unknown>
+62931477	<unknown>
+62964477	<unknown>
+629ba477	<unknown>
+62b50427	<unknown>
+62d56507	<unknown>
 63050407	vlseg4e8ff.v v8, (a0)
 63050487	vlseg4e8ff.v v9, (a0)
 63055407	vlseg4e16ff.v v8, (a0)
@@ -1271,7 +1578,9 @@
 63056487	vlseg4e32ff.v v9, (a0)
 63057407	vlseg4e64ff.v v8, (a0)
 63057487	vlseg4e64ff.v v9, (a0)
-63857407	<unknown>
+63250407	<unknown>
+63756457	<unknown>
+63d55407	<unknown>
 64000057	vmsne.vv v0, v0, v0, v0.t
 64000257	vmsne.vv v4, v0, v0, v0.t
 64001057	vmfle.vv v0, v0, v0, v0.t
@@ -1286,6 +1595,7 @@
 64050427	vsuxseg4ei8.v v8, (a0), v0, v0.t
 64050487	vluxseg4ei8.v v9, (a0), v0, v0.t
 640504a7	vsuxseg4ei8.v v9, (a0), v0, v0.t
+64053477	<unknown>
 64055407	vluxseg4ei16.v v8, (a0), v0, v0.t
 64055427	vsuxseg4ei16.v v8, (a0), v0, v0.t
 64055487	vluxseg4ei16.v v9, (a0), v0, v0.t
@@ -1298,8 +1608,12 @@
 64057427	vsuxseg4ei64.v v8, (a0), v0, v0.t
 64057487	vluxseg4ei64.v v9, (a0), v0, v0.t
 640574a7	vsuxseg4ei64.v v9, (a0), v0, v0.t
-64856457	<unknown>
-65a52457	<unknown>
+64849077	<unknown>
+6493e477	<unknown>
+6498c477	<unknown>
+649da457	<unknown>
+64e57477	<unknown>
+65855477	<unknown>
 66000057	vmsne.vv v0, v0, v0
 66000257	vmsne.vv v4, v0, v0
 66001057	vmfle.vv v0, v0, v0
@@ -1310,6 +1624,7 @@
 66003257	vmsne.vi v4, v0, 0x0
 66004057	vmsne.vx v0, v0, zero
 66004257	vmsne.vx v4, v0, zero
+66004277	<unknown>
 66005057	vmfle.vf v0, v0, ft0
 66005257	vmfle.vf v4, v0, ft0
 66050407	vluxseg4ei8.v v8, (a0), v0
@@ -1328,15 +1643,21 @@
 66057427	vsuxseg4ei64.v v8, (a0), v0
 66057487	vluxseg4ei64.v v9, (a0), v0
 660574a7	vsuxseg4ei64.v v9, (a0), v0
+66752477	<unknown>
+66938477	<unknown>
+6698e477	<unknown>
+669e5477	<unknown>
+67153477	<unknown>
+67c51477	<unknown>
 68000057	vmsltu.vv v0, v0, v0, v0.t
 68000257	vmsltu.vv v4, v0, v0, v0.t
 68004057	vmsltu.vx v0, v0, zero, v0.t
 68004257	vmsltu.vx v4, v0, zero, v0.t
-68006057	<unknown>
 68050407	vlsseg4e8.v v8, (a0), zero, v0.t
 68050427	vssseg4e8.v v8, (a0), zero, v0.t
 68050487	vlsseg4e8.v v9, (a0), zero, v0.t
 680504a7	vssseg4e8.v v9, (a0), zero, v0.t
+68051457	<unknown>
 68055407	vlsseg4e16.v v8, (a0), zero, v0.t
 68055427	vssseg4e16.v v8, (a0), zero, v0.t
 68055487	vlsseg4e16.v v9, (a0), zero, v0.t
@@ -1349,11 +1670,17 @@
 68057427	vssseg4e64.v v8, (a0), zero, v0.t
 68057487	vlsseg4e64.v v9, (a0), zero, v0.t
 680574a7	vssseg4e64.v v9, (a0), zero, v0.t
-6892e457	<unknown>
-689ca457	<unknown>
-69655457	<unknown>
+68654477	<unknown>
+68918477	<unknown>
+68953477	<unknown>
+6898f477	<unknown>
+689cb457	<unknown>
+68a56477	<unknown>
+69252477	<unknown>
+69956457	<unknown>
 6a000057	vmsltu.vv v0, v0, v0
 6a000257	vmsltu.vv v4, v0, v0
+6a001057	<unknown>
 6a002057	vmor.mm v0, v0, v0
 6a002257	vmor.mm v4, v0, v0
 6a004057	vmsltu.vx v0, v0, zero
@@ -1374,9 +1701,14 @@
 6a057427	vssseg4e64.v v8, (a0), zero
 6a057487	vlsseg4e64.v v9, (a0), zero
 6a0574a7	vssseg4e64.v v9, (a0), zero
-6a653457	<unknown>
-6a99d457	<unknown>
-6b556457	<unknown>
+6a353457	<unknown>
+6a903477	<unknown>
+6a944477	<unknown>
+6a985457	<unknown>
+6a9c5477	<unknown>
+6aa56457	<unknown>
+6b256477	<unknown>
+6ba57477	<unknown>
 6c000057	vmslt.vv v0, v0, v0, v0.t
 6c000257	vmslt.vv v4, v0, v0, v0.t
 6c001057	vmflt.vv v0, v0, v0, v0.t
@@ -1385,6 +1717,7 @@
 6c004257	vmslt.vx v4, v0, zero, v0.t
 6c005057	vmflt.vf v0, v0, ft0, v0.t
 6c005257	vmflt.vf v4, v0, ft0, v0.t
+6c006057	<unknown>
 6c050407	vloxseg4ei8.v v8, (a0), v0, v0.t
 6c050427	vsoxseg4ei8.v v8, (a0), v0, v0.t
 6c050487	vloxseg4ei8.v v9, (a0), v0, v0.t
@@ -1401,8 +1734,13 @@
 6c057427	vsoxseg4ei64.v v8, (a0), v0, v0.t
 6c057487	vloxseg4ei64.v v9, (a0), v0, v0.t
 6c0574a7	vsoxseg4ei64.v v9, (a0), v0, v0.t
-6c90b457	<unknown>
-6cb56457	<unknown>
+6c650477	<unknown>
+6c91e477	<unknown>
+6c965477	<unknown>
+6c9ab477	<unknown>
+6c9f2477	<unknown>
+6d151477	<unknown>
+6d957477	<unknown>
 6e000057	vmslt.vv v0, v0, v0
 6e000257	vmslt.vv v4, v0, v0
 6e001057	vmflt.vv v0, v0, v0
@@ -1413,6 +1751,7 @@
 6e004257	vmslt.vx v4, v0, zero
 6e005057	vmflt.vf v0, v0, ft0
 6e005257	vmflt.vf v4, v0, ft0
+6e005277	<unknown>
 6e050407	vloxseg4ei8.v v8, (a0), v0
 6e050427	vsoxseg4ei8.v v8, (a0), v0
 6e050487	vloxseg4ei8.v v9, (a0), v0
@@ -1429,8 +1768,13 @@
 6e057427	vsoxseg4ei64.v v8, (a0), v0
 6e057487	vloxseg4ei64.v v9, (a0), v0
 6e0574a7	vsoxseg4ei64.v v9, (a0), v0
-6e906457	<unknown>
-6fb53457	<unknown>
+6e655477	<unknown>
+6e92b457	<unknown>
+6e978477	<unknown>
+6e9c6457	<unknown>
+6ec53477	<unknown>
+6f651477	<unknown>
+6feeeff7	<unknown>
 70000057	vmsleu.vv v0, v0, v0, v0.t
 70000257	vmsleu.vv v4, v0, v0, v0.t
 70001057	vmfne.vv v0, v0, v0, v0.t
@@ -1441,12 +1785,18 @@
 70004257	vmsleu.vx v4, v0, zero, v0.t
 70005057	vmfne.vf v0, v0, ft0, v0.t
 70005257	vmfne.vf v4, v0, ft0, v0.t
-70455407	<unknown>
-7093a457	<unknown>
-70a56457	<unknown>
-70e50407	<unknown>
-71456407	<unknown>
-71e52457	<unknown>
+70057527	<unknown>
+70555477	<unknown>
+70856507	<unknown>
+70940477	<unknown>
+7096e457	<unknown>
+709bb477	<unknown>
+70a56407	<unknown>
+70d55527	<unknown>
+71056507	<unknown>
+71555407	<unknown>
+71a57407	<unknown>
+71f56427	<unknown>
 72000057	vmsleu.vv v0, v0, v0
 72000257	vmsleu.vv v4, v0, v0
 72001057	vmfne.vv v0, v0, v0
@@ -1459,11 +1809,17 @@
 72004257	vmsleu.vx v4, v0, zero
 72005057	vmfne.vf v0, v0, ft0
 72005257	vmfne.vf v4, v0, ft0
-72456407	<unknown>
-72955487	<unknown>
-72b57627	<unknown>
-73056527	<unknown>
-73a50427	<unknown>
+72154477	<unknown>
+72655477	<unknown>
+72905477	<unknown>
+72952477	<unknown>
+7298e457	<unknown>
+729e4477	<unknown>
+72b57fa7	<unknown>
+72f56477	<unknown>
+73356407	<unknown>
+73953477	<unknown>
+73ee8ff7	<unknown>
 74000057	vmsle.vv v0, v0, v0, v0.t
 74000257	vmsle.vv v4, v0, v0, v0.t
 74003057	vmsle.vi v0, v0, 0x0, v0.t
@@ -1472,15 +1828,21 @@
 74004257	vmsle.vx v4, v0, zero, v0.t
 74005057	vmfgt.vf v0, v0, ft0, v0.t
 74005257	vmfgt.vf v4, v0, ft0, v0.t
-74056f87	<unknown>
-7484e057	<unknown>
-74956427	<unknown>
-74b504a7	<unknown>
-74e52457	<unknown>
-75451457	<unknown>
-75d50407	<unknown>
+74055fa7	<unknown>
+74452457	<unknown>
+748504a7	<unknown>
+74924477	<unknown>
+74956627	<unknown>
+74994477	<unknown>
+749da477	<unknown>
+74b55fa7	<unknown>
+74e51457	<unknown>
+75155477	<unknown>
+75656427	<unknown>
+75b56477	<unknown>
 76000057	vmsle.vv v0, v0, v0
 76000257	vmsle.vv v4, v0, v0
+76001277	<unknown>
 76002057	vmnand.mm v0, v0, v0
 76002257	vmnand.mm v4, v0, v0
 76003057	vmsle.vi v0, v0, 0x0
@@ -1489,66 +1851,95 @@
 76004257	vmsle.vx v4, v0, zero
 76005057	vmfgt.vf v0, v0, ft0
 76005257	vmfgt.vf v4, v0, ft0
-7621e0d7	<unknown>
-76857407	<unknown>
-769be457	<unknown>
-76d55627	<unknown>
-77250427	<unknown>
+76156457	<unknown>
+76655477	<unknown>
+76901457	<unknown>
+7694e477	<unknown>
+7697c477	<unknown>
+769c9477	<unknown>
+76b51457	<unknown>
+76d57427	<unknown>
+77150427	<unknown>
+77655407	<unknown>
 77b57407	<unknown>
+78002057	<unknown>
 78003057	vmsgtu.vi v0, v0, 0x0, v0.t
 78003257	vmsgtu.vi v4, v0, 0x0, v0.t
 78004057	vmsgtu.vx v0, v0, zero, v0.t
 78004257	vmsgtu.vx v4, v0, zero, v0.t
-78056f87	<unknown>
-78750457	<unknown>
-78931457	<unknown>
-7898d457	<unknown>
-78b52457	<unknown>
-78e55427	<unknown>
-79355427	<unknown>
-79a57427	<unknown>
+78151457	<unknown>
+78551457	<unknown>
+78851457	<unknown>
+78922457	<unknown>
+789554a7	<unknown>
+78981457	<unknown>
+789bd457	<unknown>
+789f8477	<unknown>
+78c55427	<unknown>
+78f55477	<unknown>
+79256427	<unknown>
+79752477	<unknown>
+79b57477	<unknown>
+79f57477	<unknown>
 7a002057	vmnor.mm v0, v0, v0
 7a002257	vmnor.mm v4, v0, v0
 7a003057	vmsgtu.vi v0, v0, 0x0
 7a003257	vmsgtu.vi v4, v0, 0x0
 7a004057	vmsgtu.vx v0, v0, zero
 7a004257	vmsgtu.vx v4, v0, zero
-7a050fa7	<unknown>
-7a557427	<unknown>
-7a928457	<unknown>
-7a999457	<unknown>
-7ab57407	<unknown>
-7b050607	<unknown>
-7b650407	<unknown>
-7be50427	<unknown>
+7a057607	<unknown>
+7a550427	<unknown>
+7a852477	<unknown>
+7a927477	<unknown>
+7a956527	<unknown>
+7a98e457	<unknown>
+7a9ce477	<unknown>
+7ab50477	<unknown>
+7ad55fa7	<unknown>
+7b056487	<unknown>
+7b457427	<unknown>
+7b956457	<unknown>
+7be55477	<unknown>
 7c003057	vmsgt.vi v0, v0, 0x0, v0.t
 7c003257	vmsgt.vi v4, v0, 0x0, v0.t
 7c004057	vmsgt.vx v0, v0, zero, v0.t
 7c004257	vmsgt.vx v4, v0, zero, v0.t
 7c005057	vmfge.vf v0, v0, ft0, v0.t
 7c005257	vmfge.vf v4, v0, ft0, v0.t
-7c157407	<unknown>
-7c851457	<unknown>
-7c956427	<unknown>
-7c9f1457	<unknown>
-7cd55fa7	<unknown>
-7d156407	<unknown>
-7d956427	<unknown>
+7c050627	<unknown>
+7c350457	<unknown>
+7c757477	<unknown>
+7c90d477	<unknown>
+7c94e457	<unknown>
+7c973477	<unknown>
+7c9b4477	<unknown>
+7c9f5477	<unknown>
+7cc54477	<unknown>
+7cf56427	<unknown>
+7d257477	<unknown>
+7d756477	<unknown>
+7dc56407	<unknown>
 7e002057	vmxnor.mm v0, v0, v0
 7e002257	vmxnor.mm v4, v0, v0
 7e003057	vmsgt.vi v0, v0, 0x0
 7e003257	vmsgt.vi v4, v0, 0x0
 7e004057	vmsgt.vx v0, v0, zero
+7e004077	<unknown>
 7e004257	vmsgt.vx v4, v0, zero
 7e005057	vmfge.vf v0, v0, ft0
 7e005257	vmfge.vf v4, v0, ft0
-7e050507	<unknown>
-7e650427	<unknown>
-7e948457	<unknown>
-7e9e0457	<unknown>
-7ed55f87	<unknown>
-7f157407	<unknown>
-7fa56427	<unknown>
+7e2180f7	<unknown>
+7e655477	<unknown>
+7e857627	<unknown>
+7e944477	<unknown>
+7e96e457	<unknown>
+7e9b4477	<unknown>
+7e9fa477	<unknown>
+7ed50427	<unknown>
+7f050627	<unknown>
+7f357427	<unknown>
+7f950407	<unknown>
+7fe50457	<unknown>
 80000057	vsaddu.vv v0, v0, v0, v0.t
 80000257	vsaddu.vv v4, v0, v0, v0.t
 80001057	vfdiv.vv v0, v0, v0, v0.t
@@ -1581,9 +1972,13 @@
 80057427	vsseg5e64.v v8, (a0), v0.t
 80057487	vlseg5e64.v v9, (a0), v0.t
 800574a7	vsseg5e64.v v9, (a0), v0.t
-80555427	<unknown>
-80957607	<unknown>
-80d57627	<unknown>
+80156407	<unknown>
+80751477	<unknown>
+80914477	<unknown>
+80957407	<unknown>
+809ae477	<unknown>
+80a57477	<unknown>
+80d56527	<unknown>
 81050407	vlseg5e8ff.v v8, (a0), v0.t
 81050487	vlseg5e8ff.v v9, (a0), v0.t
 81055407	vlseg5e16ff.v v8, (a0), v0.t
@@ -1592,13 +1987,17 @@
 81056487	vlseg5e32ff.v v9, (a0), v0.t
 81057407	vlseg5e64ff.v v8, (a0), v0.t
 81057487	vlseg5e64ff.v v9, (a0), v0.t
-81855407	<unknown>
+81253477	<unknown>
+81854477	<unknown>
+81e55407	<unknown>
 82000057	vsaddu.vv v0, v0, v0
 82000257	vsaddu.vv v4, v0, v0
 82001057	vfdiv.vv v0, v0, v0
 82001257	vfdiv.vv v4, v0, v0
 82002057	vdivu.vv v0, v0, v0
+82002077	vsm3me.vv v0, v0, v0
 82002257	vdivu.vv v4, v0, v0
+82002277	vsm3me.vv v4, v0, v0
 82003057	vsaddu.vi v0, v0, 0x0
 82003257	vsaddu.vi v4, v0, 0x0
 82004057	vsaddu.vx v0, v0, zero
@@ -1623,18 +2022,23 @@
 82057427	vsseg5e64.v v8, (a0)
 82057487	vlseg5e64.v v9, (a0)
 820574a7	vsseg5e64.v v9, (a0)
-82550427	<unknown>
-82957427	<unknown>
-82d57487	<unknown>
+82254477	<unknown>
+8284b077	<unknown>
+82934477	<unknown>
+82975477	<unknown>
+829e4477	<unknown>
+82c56427	<unknown>
 83050407	vlseg5e8ff.v v8, (a0)
 83050487	vlseg5e8ff.v v9, (a0)
 83055407	vlseg5e16ff.v v8, (a0)
 83055487	vlseg5e16ff.v v9, (a0)
 83056407	vlseg5e32ff.v v8, (a0)
+83056427	<unknown>
 83056487	vlseg5e32ff.v v9, (a0)
 83057407	vlseg5e64ff.v v8, (a0)
 83057487	vlseg5e64ff.v v9, (a0)
-83756427	<unknown>
+83656427	<unknown>
+83d50477	<unknown>
 84000057	vsadd.vv v0, v0, v0, v0.t
 84000257	vsadd.vv v4, v0, v0, v0.t
 84002057	vdiv.vv v0, v0, v0, v0.t
@@ -1663,11 +2067,19 @@
 84057427	vsuxseg5ei64.v v8, (a0), v0, v0.t
 84057487	vluxseg5ei64.v v9, (a0), v0, v0.t
 840574a7	vsuxseg5ei64.v v9, (a0), v0, v0.t
-84949457	<unknown>
+84150477	<unknown>
+84853477	<unknown>
+84951477	<unknown>
+849a8477	<unknown>
+849fe477	<unknown>
+85454477	<unknown>
+85eeaff7	<unknown>
 86000057	vsadd.vv v0, v0, v0
 86000257	vsadd.vv v4, v0, v0
 86002057	vdiv.vv v0, v0, v0
+86002077	vsm4k.vi v0, v0, 0x0
 86002257	vdiv.vv v4, v0, v0
+86002277	vsm4k.vi v4, v0, 0x0
 86003057	vsadd.vi v0, v0, 0x0
 86003257	vsadd.vi v4, v0, 0x0
 86004057	vsadd.vx v0, v0, zero
@@ -1692,7 +2104,12 @@
 86057427	vsuxseg5ei64.v v8, (a0), v0
 86057487	vluxseg5ei64.v v9, (a0), v0
 860574a7	vsuxseg5ei64.v v9, (a0), v0
-869f1457	<unknown>
+86550477	<unknown>
+8692e477	<unknown>
+8698f477	<unknown>
+869f0477	<unknown>
+87451457	<unknown>
+87f51477	<unknown>
 88000057	vssubu.vv v0, v0, v0, v0.t
 88000257	vssubu.vv v4, v0, v0, v0.t
 88002057	vremu.vv v0, v0, v0, v0.t
@@ -1717,12 +2134,20 @@
 88057427	vssseg5e64.v v8, (a0), zero, v0.t
 88057487	vlsseg5e64.v v9, (a0), zero, v0.t
 880574a7	vssseg5e64.v v9, (a0), zero, v0.t
-88933457	<unknown>
-89055457	<unknown>
+88351457	<unknown>
+88905457	<unknown>
+8894b477	<unknown>
+88992477	<unknown>
+889d9457	<unknown>
+88d57477	<unknown>
+89655477	<unknown>
+89eecff7	<unknown>
 8a000057	vssubu.vv v0, v0, v0
 8a000257	vssubu.vv v4, v0, v0
 8a002057	vremu.vv v0, v0, v0
+8a002077	vaeskf1.vi v0, v0, 0x0
 8a002257	vremu.vv v4, v0, v0
+8a002277	vaeskf1.vi v4, v0, 0x0
 8a004057	vssubu.vx v0, v0, zero
 8a004257	vssubu.vx v4, v0, zero
 8a006057	vremu.vx v0, v0, zero
@@ -1743,8 +2168,13 @@
 8a057427	vssseg5e64.v v8, (a0), zero
 8a057487	vlsseg5e64.v v9, (a0), zero
 8a0574a7	vssseg5e64.v v9, (a0), zero
-8a84b057	<unknown>
-8a9f5457	<unknown>
+8a257477	<unknown>
+8a90b457	<unknown>
+8a958477	<unknown>
+8a9a5477	<unknown>
+8a9f3477	<unknown>
+8b251457	<unknown>
+8bb56477	<unknown>
 8c000057	vssub.vv v0, v0, v0, v0.t
 8c000257	vssub.vv v4, v0, v0, v0.t
 8c002057	vrem.vv v0, v0, v0, v0.t
@@ -1753,6 +2183,7 @@
 8c004257	vssub.vx v4, v0, zero, v0.t
 8c006057	vrem.vx v0, v0, zero, v0.t
 8c006257	vrem.vx v4, v0, zero, v0.t
+8c0372d7	<unknown>
 8c050407	vloxseg5ei8.v v8, (a0), v0, v0.t
 8c050427	vsoxseg5ei8.v v8, (a0), v0, v0.t
 8c050487	vloxseg5ei8.v v9, (a0), v0, v0.t
@@ -1769,17 +2200,22 @@
 8c057427	vsoxseg5ei64.v v8, (a0), v0, v0.t
 8c057487	vloxseg5ei64.v v9, (a0), v0, v0.t
 8c0574a7	vsoxseg5ei64.v v9, (a0), v0, v0.t
-8c253457	<unknown>
-8c9b5457	<unknown>
+8c753477	<unknown>
+8c92a477	<unknown>
+8c971457	<unknown>
+8c9b7477	<unknown>
+8c9fd477	<unknown>
+8d254477	<unknown>
+8db53457	<unknown>
 8e000057	vssub.vv v0, v0, v0
 8e000257	vssub.vv v4, v0, v0
-8e001057	<unknown>
 8e002057	vrem.vv v0, v0, v0
 8e002257	vrem.vv v4, v0, v0
 8e004057	vssub.vx v0, v0, zero
 8e004257	vssub.vx v4, v0, zero
 8e006057	vrem.vx v0, v0, zero
 8e006257	vrem.vx v4, v0, zero
+8e009057	<unknown>
 8e050407	vloxseg5ei8.v v8, (a0), v0
 8e050427	vsoxseg5ei8.v v8, (a0), v0
 8e050487	vloxseg5ei8.v v9, (a0), v0
@@ -1796,23 +2232,34 @@
 8e057427	vsoxseg5ei64.v v8, (a0), v0
 8e057487	vloxseg5ei64.v v9, (a0), v0
 8e0574a7	vsoxseg5ei64.v v9, (a0), v0
-8e975457	<unknown>
-8f951457	<unknown>
+8e656477	<unknown>
+8e923457	<unknown>
+8e969477	<unknown>
+8e9b0477	<unknown>
+8e9f6477	<unknown>
+8f155457	<unknown>
+8fa53477	<unknown>
 90001057	vfmul.vv v0, v0, v0, v0.t
 90001257	vfmul.vv v4, v0, v0, v0.t
 90002057	vmulhu.vv v0, v0, v0, v0.t
 90002257	vmulhu.vv v4, v0, v0, v0.t
 90005057	vfmul.vf v0, v0, ft0, v0.t
 90005257	vfmul.vf v4, v0, ft0, v0.t
+90005277	<unknown>
 90006057	vmulhu.vx v0, v0, zero, v0.t
 90006257	vmulhu.vx v4, v0, zero, v0.t
-90250457	<unknown>
-90856427	<unknown>
-90964457	<unknown>
-90b56527	<unknown>
-91050527	<unknown>
-91655407	<unknown>
-91f50407	<unknown>
+9021c0d7	<unknown>
+90657407	<unknown>
+90857fa7	<unknown>
+90945477	<unknown>
+9096f477	<unknown>
+909b5477	<unknown>
+909fc457	<unknown>
+90d50477	<unknown>
+91050fa7	<unknown>
+91450407	<unknown>
+91950457	<unknown>
+91e51477	<unknown>
 92001057	vfmul.vv v0, v0, v0
 92001257	vfmul.vv v4, v0, v0
 92002057	vmulhu.vv v0, v0, v0
@@ -1821,15 +2268,21 @@
 92005257	vfmul.vf v4, v0, ft0
 92006057	vmulhu.vx v0, v0, zero
 92006257	vmulhu.vx v4, v0, zero
-92354457	<unknown>
-92857507	<unknown>
-92988457	<unknown>
-92b57f87	<unknown>
-93055607	<unknown>
-93756407	<unknown>
+92050507	<unknown>
+92350477	<unknown>
+92841477	<unknown>
+92913457	<unknown>
+92952477	<unknown>
+92983457	<unknown>
+929c9477	<unknown>
+92b50477	<unknown>
+92d56427	<unknown>
+93056f87	<unknown>
+93554457	<unknown>
+93a55407	<unknown>
+93f50427	<unknown>
 94000057	vsll.vv v0, v0, v0, v0.t
 94000257	vsll.vv v4, v0, v0, v0.t
-94001fd7	<unknown>
 94002057	vmul.vv v0, v0, v0, v0.t
 94002257	vmul.vv v4, v0, v0, v0.t
 94003057	vsll.vi v0, v0, 0x0, v0.t
@@ -1838,12 +2291,18 @@
 94004257	vsll.vx v4, v0, zero, v0.t
 94006057	vmul.vx v0, v0, zero, v0.t
 94006257	vmul.vx v4, v0, zero, v0.t
-94555457	<unknown>
-949504a7	<unknown>
-94b50607	<unknown>
-94e57427	<unknown>
-95555427	<unknown>
-95eedfd7	<unknown>
+94056f87	<unknown>
+94550477	<unknown>
+94855507	<unknown>
+94937477	<unknown>
+94965457	<unknown>
+949b2477	<unknown>
+94a50407	<unknown>
+94d51457	<unknown>
+95055507	<unknown>
+95457407	<unknown>
+95a51477	<unknown>
+95f50427	<unknown>
 96000057	vsll.vv v0, v0, v0
 96000257	vsll.vv v4, v0, v0
 96002057	vmul.vv v0, v0, v0
@@ -1854,36 +2313,54 @@
 96004257	vsll.vx v4, v0, zero
 96006057	vmul.vx v0, v0, zero
 96006257	vmul.vx v4, v0, zero
-96451457	<unknown>
-96929457	<unknown>
-96a55407	<unknown>
-96d57607	<unknown>
-97450427	<unknown>
-97d57407	<unknown>
+96056fa7	<unknown>
+96551457	<unknown>
+96855527	<unknown>
+96938477	<unknown>
+96965477	<unknown>
+969b3477	<unknown>
+96a50427	<unknown>
+96d51477	<unknown>
+97055527	<unknown>
+97457427	<unknown>
+97a52477	<unknown>
+97f50477	<unknown>
 98002057	vmulhsu.vv v0, v0, v0, v0.t
 98002257	vmulhsu.vv v4, v0, v0, v0.t
 98006057	vmulhsu.vx v0, v0, zero, v0.t
 98006257	vmulhsu.vx v4, v0, zero, v0.t
-98155407	<unknown>
-98845457	<unknown>
-98949457	<unknown>
-989a4457	<unknown>
-98b56487	<unknown>
-98f55457	<unknown>
-99455457	<unknown>
-99c50427	<unknown>
+98055607	<unknown>
+98356427	<unknown>
+98843457	<unknown>
+9890d477	<unknown>
+98949477	<unknown>
+9896c477	<unknown>
+989a8477	<unknown>
+989e4457	<unknown>
+98b56407	<unknown>
+98e50427	<unknown>
+99150477	<unknown>
+99556427	<unknown>
+99a53477	<unknown>
+99ee8fd7	<unknown>
 9a002057	vmulhsu.vv v0, v0, v0
 9a002257	vmulhsu.vv v4, v0, v0
 9a006057	vmulhsu.vx v0, v0, zero
 9a006257	vmulhsu.vx v4, v0, zero
-9a055507	<unknown>
-9a650427	<unknown>
-9a915457	<unknown>
-9a971457	<unknown>
-9aa55457	<unknown>
-9ad56fa7	<unknown>
-9b250457	<unknown>
-9b955457	<unknown>
+9a050627	<unknown>
+9a257427	<unknown>
+9a753477	<unknown>
+9a903457	<unknown>
+9a93e477	<unknown>
+9a961477	<unknown>
+9a99d457	<unknown>
+9a9d9457	<unknown>
+9ab51477	<unknown>
+9ad56507	<unknown>
+9b056607	<unknown>
+9b457427	<unknown>
+9b955407	<unknown>
+9be50477	<unknown>
 9c000057	vsmul.vv v0, v0, v0, v0.t
 9c000257	vsmul.vv v4, v0, v0, v0.t
 9c002057	vmulh.vv v0, v0, v0, v0.t
@@ -1894,13 +2371,18 @@
 9c005257	vfrsub.vf v4, v0, ft0, v0.t
 9c006057	vmulh.vx v0, v0, zero, v0.t
 9c006257	vmulh.vx v4, v0, zero, v0.t
-9c0372d7	<unknown>
-9c651457	<unknown>
-9c951457	<unknown>
-9cb55427	<unknown>
-9cf56407	<unknown>
-9d650427	<unknown>
-9df56407	<unknown>
+9c050487	<unknown>
+9c351477	<unknown>
+9c846477	<unknown>
+9c91b477	<unknown>
+9c9564a7	<unknown>
+9c997477	<unknown>
+9c9e4477	<unknown>
+9cb57527	<unknown>
+9cf53457	<unknown>
+9d257477	<unknown>
+9d853457	<unknown>
+9dd56427	<unknown>
 9e000057	vsmul.vv v0, v0, v0
 9e000257	vsmul.vv v4, v0, v0
 9e002057	vmulh.vv v0, v0, v0
@@ -1914,21 +2396,27 @@
 9e006057	vmulh.vx v0, v0, zero
 9e006257	vmulh.vx v4, v0, zero
 9e00b057	vmv2r.v v0, v0
-9e553457	<unknown>
+9e050627	<unknown>
+9e355407	<unknown>
 9e80b057	vmv2r.v v0, v8
+9e80bdd7	<unknown>
 9e81b057	vmv4r.v v0, v8
 9e81b257	vmv4r.v v4, v8
 9e83b057	vmv8r.v v0, v8
 9e83b457	vmv8r.v v8, v8
-9e83bfd7	<unknown>
-9e91b6d7	<unknown>
-9e9574a7	<unknown>
-9ea3b057	<unknown>
-9ec0bdd7	<unknown>
-9ed56607	<unknown>
-9f03bdd7	<unknown>
-9f650407	<unknown>
-9ff55427	<unknown>
+9e855507	<unknown>
+9e91b2d7	<unknown>
+9e93bf57	<unknown>
+9e969457	<unknown>
+9e9b6477	<unknown>
+9ea0b5d7	<unknown>
+9eb504a7	<unknown>
+9ec3b5d7	<unknown>
+9ee54477	<unknown>
+9f050427	<unknown>
+9f356407	<unknown>
+9f950427	<unknown>
+9fe54477	<unknown>
 a0000057	vsrl.vv v0, v0, v0, v0.t
 a0000257	vsrl.vv v4, v0, v0, v0.t
 a0001057	vfmadd.vv v0, v0, v0, v0.t
@@ -1955,9 +2443,14 @@ a0057407	vlseg6e64.v v8, (a0), v0.t
 a0057427	vsseg6e64.v v8, (a0), v0.t
 a0057487	vlseg6e64.v v9, (a0), v0.t
 a00574a7	vsseg6e64.v v9, (a0), v0.t
-a0850427	<unknown>
-a0957507	<unknown>
-a0b57627	<unknown>
+a0154477	<unknown>
+a0652457	<unknown>
+a0857487	<unknown>
+a0947477	<unknown>
+a0975477	<unknown>
+a09c2477	<unknown>
+a0b50477	<unknown>
+a0d56487	<unknown>
 a1050407	vlseg6e8ff.v v8, (a0), v0.t
 a1050487	vlseg6e8ff.v v9, (a0), v0.t
 a1055407	vlseg6e16ff.v v8, (a0), v0.t
@@ -1966,18 +2459,23 @@ a1056407	vlseg6e32ff.v v8, (a0), v0.t
 a1056487	vlseg6e32ff.v v9, (a0), v0.t
 a1057407	vlseg6e64ff.v v8, (a0), v0.t
 a1057487	vlseg6e64ff.v v9, (a0), v0.t
-a1150407	<unknown>
-a1a56457	<unknown>
+a1156427	<unknown>
+a1750427	<unknown>
+a1c55407	<unknown>
 a2000057	vsrl.vv v0, v0, v0
 a2000257	vsrl.vv v4, v0, v0
 a2001057	vfmadd.vv v0, v0, v0
 a2001257	vfmadd.vv v4, v0, v0
+a2002077	vaesdm.vv v0, v0
+a2002277	vaesdm.vv v4, v0
 a2003057	vsrl.vi v0, v0, 0x0
 a2003257	vsrl.vi v4, v0, 0x0
 a2004057	vsrl.vx v0, v0, zero
 a2004257	vsrl.vx v4, v0, zero
 a2005057	vfmadd.vf v0, ft0, v0
 a2005257	vfmadd.vf v4, ft0, v0
+a2006ff7	<unknown>
+a200a077	vaesdf.vv v0, v0
 a2050407	vlseg6e8.v v8, (a0)
 a2050427	vsseg6e8.v v8, (a0)
 a2050487	vlseg6e8.v v9, (a0)
@@ -1994,20 +2492,31 @@ a2057407	vlseg6e64.v v8, (a0)
 a2057427	vsseg6e64.v v8, (a0)
 a2057487	vlseg6e64.v v9, (a0)
 a20574a7	vsseg6e64.v v9, (a0)
-a2357407	<unknown>
-a291a457	<unknown>
-a29fe457	<unknown>
-a2d57487	<unknown>
+a221a0f7	vaesef.vv v1, v2
+a2455427	<unknown>
+a2851477	<unknown>
+a290a477	vaesdf.vv v8, v9
+a2912477	vaesem.vv v8, v9
+a291a477	vaesef.vv v8, v9
+a2932457	<unknown>
+a295f477	<unknown>
+a2982477	vsm4r.vv v8, v9
+a298a477	vgmul.vv v8, v9
+a29ae477	<unknown>
+a29fc477	<unknown>
+a2d50527	<unknown>
 a3050407	vlseg6e8ff.v v8, (a0)
 a3050487	vlseg6e8ff.v v9, (a0)
 a3055407	vlseg6e16ff.v v8, (a0)
 a3055487	vlseg6e16ff.v v9, (a0)
 a3056407	vlseg6e32ff.v v8, (a0)
+a3056427	<unknown>
 a3056487	vlseg6e32ff.v v9, (a0)
 a3057407	vlseg6e64ff.v v8, (a0)
 a3057487	vlseg6e64ff.v v9, (a0)
-a3556457	<unknown>
-a3f52457	<unknown>
+a3556427	<unknown>
+a3b50427	<unknown>
+a3f57427	<unknown>
 a4000057	vsra.vv v0, v0, v0, v0.t
 a4000257	vsra.vv v4, v0, v0, v0.t
 a4001057	vfnmadd.vv v0, v0, v0, v0.t
@@ -2038,20 +2547,29 @@ a4057407	vluxseg6ei64.v v8, (a0), v0, v0.t
 a4057427	vsuxseg6ei64.v v8, (a0), v0, v0.t
 a4057487	vluxseg6ei64.v v9, (a0), v0, v0.t
 a40574a7	vsuxseg6ei64.v v9, (a0), v0, v0.t
+a4655477	<unknown>
+a493b477	<unknown>
+a499c477	<unknown>
+a49fd477	<unknown>
+a5556477	<unknown>
 a6000057	vsra.vv v0, v0, v0
 a6000257	vsra.vv v4, v0, v0
 a6001057	vfnmadd.vv v0, v0, v0
 a6001257	vfnmadd.vv v4, v0, v0
 a6002057	vmadd.vv v0, v0, v0
+a6002077	vaesdm.vs v0, v0
 a6002257	vmadd.vv v4, v0, v0
+a6002277	vaesdm.vs v4, v0
 a6003057	vsra.vi v0, v0, 0x0
 a6003257	vsra.vi v4, v0, 0x0
+a6003277	<unknown>
 a6004057	vsra.vx v0, v0, zero
 a6004257	vsra.vx v4, v0, zero
 a6005057	vfnmadd.vf v0, ft0, v0
 a6005257	vfnmadd.vf v4, ft0, v0
 a6006057	vmadd.vx v0, zero, v0
 a6006257	vmadd.vx v4, zero, v0
+a600a077	vaesdf.vs v0, v0
 a6050407	vluxseg6ei8.v v8, (a0), v0
 a6050427	vsuxseg6ei8.v v8, (a0), v0
 a6050487	vluxseg6ei8.v v9, (a0), v0
@@ -2068,6 +2586,17 @@ a6057407	vluxseg6ei64.v v8, (a0), v0
 a6057427	vsuxseg6ei64.v v8, (a0), v0
 a6057487	vluxseg6ei64.v v9, (a0), v0
 a60574a7	vsuxseg6ei64.v v9, (a0), v0
+a621a0f7	vaesef.vs v1, v2
+a6840477	<unknown>
+a690a477	vaesdf.vs v8, v9
+a6912477	vaesem.vs v8, v9
+a691a477	vaesef.vs v8, v9
+a693a477	vaesz.vs v8, v9
+a694e477	<unknown>
+a6982477	vsm4r.vs v8, v9
+a69b0477	<unknown>
+a6c51477	<unknown>
+a7852477	<unknown>
 a8000057	vssrl.vv v0, v0, v0, v0.t
 a8000257	vssrl.vv v4, v0, v0, v0.t
 a8001057	vfmsub.vv v0, v0, v0, v0.t
@@ -2078,6 +2607,7 @@ a8004057	vssrl.vx v0, v0, zero, v0.t
 a8004257	vssrl.vx v4, v0, zero, v0.t
 a8005057	vfmsub.vf v0, ft0, v0, v0.t
 a8005257	vfmsub.vf v4, ft0, v0, v0.t
+a8007057	<unknown>
 a8050407	vlsseg6e8.v v8, (a0), zero, v0.t
 a8050427	vssseg6e8.v v8, (a0), zero, v0.t
 a8050487	vlsseg6e8.v v9, (a0), zero, v0.t
@@ -2094,11 +2624,19 @@ a8057407	vlsseg6e64.v v8, (a0), zero, v0.t
 a8057427	vssseg6e64.v v8, (a0), zero, v0.t
 a8057487	vlsseg6e64.v v9, (a0), zero, v0.t
 a80574a7	vssseg6e64.v v9, (a0), zero, v0.t
-a89aa457	<unknown>
+a87372d7	<unknown>
+a892d477	<unknown>
+a897a477	<unknown>
+a89c8477	<unknown>
+a8c56457	<unknown>
+a9653477	<unknown>
+a9f51477	<unknown>
 aa000057	vssrl.vv v0, v0, v0
 aa000257	vssrl.vv v4, v0, v0
 aa001057	vfmsub.vv v0, v0, v0
 aa001257	vfmsub.vv v4, v0, v0
+aa002077	vaeskf2.vi v0, v0, 0x0
+aa002277	vaeskf2.vi v4, v0, 0x0
 aa003057	vssrl.vi v0, v0, 0x0
 aa003257	vssrl.vi v4, v0, 0x0
 aa004057	vssrl.vx v0, v0, zero
@@ -2121,8 +2659,12 @@ aa057407	vlsseg6e64.v v8, (a0), zero
 aa057427	vssseg6e64.v v8, (a0), zero
 aa057487	vlsseg6e64.v v9, (a0), zero
 aa0574a7	vssseg6e64.v v9, (a0), zero
-aa752457	<unknown>
-ab656457	<unknown>
+aa455477	<unknown>
+aa920477	<unknown>
+aa976477	<unknown>
+aa9cd477	<unknown>
+aae53477	<unknown>
+ab951477	<unknown>
 ac000057	vssra.vv v0, v0, v0, v0.t
 ac000257	vssra.vv v4, v0, v0, v0.t
 ac001057	vfnmsub.vv v0, v0, v0, v0.t
@@ -2137,6 +2679,7 @@ ac005057	vfnmsub.vf v0, ft0, v0, v0.t
 ac005257	vfnmsub.vf v4, ft0, v0, v0.t
 ac006057	vnmsub.vx v0, zero, v0, v0.t
 ac006257	vnmsub.vx v4, zero, v0, v0.t
+ac009077	<unknown>
 ac050407	vloxseg6ei8.v v8, (a0), v0, v0.t
 ac050427	vsoxseg6ei8.v v8, (a0), v0, v0.t
 ac050487	vloxseg6ei8.v v9, (a0), v0, v0.t
@@ -2153,12 +2696,19 @@ ac057407	vloxseg6ei64.v v8, (a0), v0, v0.t
 ac057427	vsoxseg6ei64.v v8, (a0), v0, v0.t
 ac057487	vloxseg6ei64.v v9, (a0), v0, v0.t
 ac0574a7	vsoxseg6ei64.v v9, (a0), v0, v0.t
+ac84e077	<unknown>
+ac957477	<unknown>
+ac9b8477	<unknown>
+acd51477	<unknown>
+ad952477	<unknown>
 ae000057	vssra.vv v0, v0, v0
 ae000257	vssra.vv v4, v0, v0
 ae001057	vfnmsub.vv v0, v0, v0
 ae001257	vfnmsub.vv v4, v0, v0
 ae002057	vnmsub.vv v0, v0, v0
+ae002077	vsm3c.vi v0, v0, 0x0
 ae002257	vnmsub.vv v4, v0, v0
+ae002277	vsm3c.vi v4, v0, 0x0
 ae003057	vssra.vi v0, v0, 0x0
 ae003257	vssra.vi v4, v0, 0x0
 ae004057	vssra.vx v0, v0, zero
@@ -2177,12 +2727,17 @@ ae055487	vloxseg6ei16.v v9, (a0), v0
 ae0554a7	vsoxseg6ei16.v v9, (a0), v0
 ae056407	vloxseg6ei32.v v8, (a0), v0
 ae056427	vsoxseg6ei32.v v8, (a0), v0
+ae056477	<unknown>
 ae056487	vloxseg6ei32.v v9, (a0), v0
 ae0564a7	vsoxseg6ei32.v v9, (a0), v0
 ae057407	vloxseg6ei64.v v8, (a0), v0
 ae057427	vsoxseg6ei64.v v8, (a0), v0
 ae057487	vloxseg6ei64.v v9, (a0), v0
 ae0574a7	vsoxseg6ei64.v v9, (a0), v0
+ae911477	<unknown>
+ae980477	<unknown>
+ae9ef477	<unknown>
+af556477	<unknown>
 b0000057	vnsrl.wv v0, v0, v0, v0.t
 b0000257	vnsrl.wv v4, v0, v0, v0.t
 b0001057	vfmacc.vv v0, v0, v0, v0.t
@@ -2192,29 +2747,43 @@ b0003257	vnsrl.wi v4, v0, 0x0, v0.t
 b0004057	vnsrl.wx v0, v0, zero, v0.t
 b0004257	vnsrl.wx v4, v0, zero, v0.t
 b0005057	vfmacc.vf v0, ft0, v0, v0.t
+b0005077	<unknown>
 b0005257	vfmacc.vf v4, ft0, v0, v0.t
-b0252457	<unknown>
-b0857407	<unknown>
-b09be457	<unknown>
-b0d55627	<unknown>
-b1250427	<unknown>
-b1b57407	<unknown>
+b021c0f7	<unknown>
+b07372d7	<unknown>
+b0906477	<unknown>
+b0950507	<unknown>
+b0982457	<unknown>
+b09cf477	<unknown>
+b0b55477	<unknown>
+b0d57627	<unknown>
+b1155407	<unknown>
+b1657407	<unknown>
+b1c52457	<unknown>
 b2000057	vnsrl.wv v0, v0, v0
 b2000257	vnsrl.wv v4, v0, v0
 b2001057	vfmacc.vv v0, v0, v0
 b2001257	vfmacc.vv v4, v0, v0
+b2002077	vghsh.vv v0, v0, v0
+b2002277	vghsh.vv v4, v0, v0
 b2003057	vnsrl.wi v0, v0, 0x0
 b2003257	vnsrl.wi v4, v0, 0x0
 b2004057	vnsrl.wx v0, v0, zero
 b2004257	vnsrl.wx v4, v0, zero
 b2005057	vfmacc.vf v0, ft0, v0
 b2005257	vfmacc.vf v4, ft0, v0
-b2150427	<unknown>
-b2855f87	<unknown>
-b298a457	<unknown>
-b2d50527	<unknown>
-b3057f87	<unknown>
-b3a56407	<unknown>
+b2006077	<unknown>
+b2251477	<unknown>
+b2756457	<unknown>
+b2916477	<unknown>
+b2956507	<unknown>
+b299f477	<unknown>
+b29f6457	<unknown>
+b2d50477	<unknown>
+b3055427	<unknown>
+b3456477	<unknown>
+b3a55427	<unknown>
+b3f56427	<unknown>
 b4000057	vnsra.wv v0, v0, v0, v0.t
 b4000257	vnsra.wv v4, v0, v0, v0.t
 b4001057	vfnmacc.vv v0, v0, v0, v0.t
@@ -2229,17 +2798,24 @@ b4005057	vfnmacc.vf v0, ft0, v0, v0.t
 b4005257	vfnmacc.vf v4, ft0, v0, v0.t
 b4006057	vmacc.vx v0, zero, v0, v0.t
 b4006257	vmacc.vx v4, zero, v0, v0.t
-b4057f87	<unknown>
-b4857607	<unknown>
-b4c56427	<unknown>
-b5057f87	<unknown>
-b5c57427	<unknown>
+b4155477	<unknown>
+b47372d7	<unknown>
+b4910477	<unknown>
+b4956607	<unknown>
+b49aa477	<unknown>
+b4a56427	<unknown>
+b4d56477	<unknown>
+b5057627	<unknown>
+b5657427	<unknown>
+b5c57477	<unknown>
 b6000057	vnsra.wv v0, v0, v0
 b6000257	vnsra.wv v4, v0, v0
 b6001057	vfnmacc.vv v0, v0, v0
 b6001257	vfnmacc.vv v4, v0, v0
 b6002057	vmacc.vv v0, v0, v0
+b6002077	vsha2ms.vv v0, v0, v0
 b6002257	vmacc.vv v4, v0, v0
+b6002277	vsha2ms.vv v4, v0, v0
 b6003057	vnsra.wi v0, v0, 0x0
 b6003257	vnsra.wi v4, v0, 0x0
 b6004057	vnsra.wx v0, v0, zero
@@ -2248,10 +2824,16 @@ b6005057	vfnmacc.vf v0, ft0, v0
 b6005257	vfnmacc.vf v4, ft0, v0
 b6006057	vmacc.vx v0, zero, v0
 b6006257	vmacc.vx v4, zero, v0
-b6457407	<unknown>
-b6956f87	<unknown>
-b6d56fa7	<unknown>
-b7457407	<unknown>
+b6050fa7	<unknown>
+b6455477	<unknown>
+b6856487	<unknown>
+b6950627	<unknown>
+b699b477	<unknown>
+b6a55477	<unknown>
+b6d56487	<unknown>
+b7150427	<unknown>
+b7755477	<unknown>
+b7e50407	<unknown>
 b8000057	vnclipu.wv v0, v0, v0, v0.t
 b8000257	vnclipu.wv v4, v0, v0, v0.t
 b8001057	vfmsac.vv v0, v0, v0, v0.t
@@ -2262,29 +2844,41 @@ b8004057	vnclipu.wx v0, v0, zero, v0.t
 b8004257	vnclipu.wx v4, v0, zero, v0.t
 b8005057	vfmsac.vf v0, ft0, v0, v0.t
 b8005257	vfmsac.vf v4, ft0, v0, v0.t
-b800a057	<unknown>
-b8650407	<unknown>
-b8950f87	<unknown>
-b8b55407	<unknown>
-b8f55427	<unknown>
-b9557427	<unknown>
-b9f55427	<unknown>
+b8055477	<unknown>
+b8450427	<unknown>
+b8850487	<unknown>
+b8928477	<unknown>
+b8957627	<unknown>
+b89a3477	<unknown>
+b89f1477	<unknown>
+b8c55477	<unknown>
+b9050487	<unknown>
+b9356477	<unknown>
+b9951477	<unknown>
+b9e55477	<unknown>
 ba000057	vnclipu.wv v0, v0, v0
 ba000257	vnclipu.wv v4, v0, v0
 ba001057	vfmsac.vv v0, v0, v0
 ba001257	vfmsac.vv v4, v0, v0
+ba002077	vsha2ch.vv v0, v0, v0
+ba002277	vsha2ch.vv v4, v0, v0
 ba003057	vnclipu.wi v0, v0, 0x0
 ba003257	vnclipu.wi v4, v0, 0x0
 ba004057	vnclipu.wx v0, v0, zero
 ba004257	vnclipu.wx v4, v0, zero
 ba005057	vfmsac.vf v0, ft0, v0
 ba005257	vfmsac.vf v4, ft0, v0
-ba456457	<unknown>
-ba93e457	<unknown>
-baa57407	<unknown>
-bae50427	<unknown>
-bb456427	<unknown>
-bbe55407	<unknown>
+ba055627	<unknown>
+ba456427	<unknown>
+ba8554a7	<unknown>
+ba93c477	<unknown>
+ba96e477	<unknown>
+ba9c5477	<unknown>
+bab53477	<unknown>
+bad57527	<unknown>
+bb155477	<unknown>
+bb752457	<unknown>
+bbc57477	<unknown>
 bc000057	vnclip.wv v0, v0, v0, v0.t
 bc000257	vnclip.wv v4, v0, v0, v0.t
 bc001057	vfnmsac.vv v0, v0, v0, v0.t
@@ -2299,16 +2893,25 @@ bc005057	vfnmsac.vf v0, ft0, v0, v0.t
 bc005257	vfnmsac.vf v4, ft0, v0, v0.t
 bc006057	vnmsac.vx v0, zero, v0, v0.t
 bc006257	vnmsac.vx v4, zero, v0, v0.t
-bc556407	<unknown>
-bc957507	<unknown>
-bcd57527	<unknown>
-bd556407	<unknown>
+bc050477	<unknown>
+bc356427	<unknown>
+bc850f87	<unknown>
+bc93a477	<unknown>
+bc973477	<unknown>
+bc9d4477	<unknown>
+bcb57407	<unknown>
+bcf54477	<unknown>
+bd355407	<unknown>
+bd955427	<unknown>
+bdf50427	<unknown>
 be000057	vnclip.wv v0, v0, v0
 be000257	vnclip.wv v4, v0, v0
 be001057	vfnmsac.vv v0, v0, v0
 be001257	vfnmsac.vv v4, v0, v0
 be002057	vnmsac.vv v0, v0, v0
+be002077	vsha2cl.vv v0, v0, v0
 be002257	vnmsac.vv v4, v0, v0
+be002277	vsha2cl.vv v4, v0, v0
 be003057	vnclip.wi v0, v0, 0x0
 be003257	vnclip.wi v4, v0, 0x0
 be004057	vnclip.wx v0, v0, zero
@@ -2317,15 +2920,20 @@ be005057	vfnmsac.vf v0, ft0, v0
 be005257	vfnmsac.vf v4, ft0, v0
 be006057	vnmsac.vx v0, zero, v0
 be006257	vnmsac.vx v4, zero, v0
-be055427	<unknown>
-be850fa7	<unknown>
-beb55f87	<unknown>
-bf055427	<unknown>
-bf956407	<unknown>
+be154477	<unknown>
+be750477	<unknown>
+be91b477	<unknown>
+be95c477	<unknown>
+be9cb477	<unknown>
+beb56fa7	<unknown>
+bef55477	<unknown>
+bf357427	<unknown>
+bfa54477	<unknown>
 c0000057	vwredsumu.vs v0, v0, v0, v0.t
 c0000257	vwredsumu.vs v4, v0, v0, v0.t
 c0001057	vfwadd.vv v0, v0, v0, v0.t
 c0001257	vfwadd.vv v4, v0, v0, v0.t
+c0001ff7	<unknown>
 c0002057	vwaddu.vv v0, v0, v0, v0.t
 c0002257	vwaddu.vv v4, v0, v0, v0.t
 c0005057	vfwadd.vf v0, v0, ft0, v0.t
@@ -2350,12 +2958,16 @@ c0057407	vlseg7e64.v v8, (a0), v0.t
 c0057427	vsseg7e64.v v8, (a0), v0.t
 c0057487	vlseg7e64.v v9, (a0), v0.t
 c00574a7	vsseg7e64.v v9, (a0), v0.t
-c0454457	<unknown>
+c0353477	<unknown>
 c048f657	vsetivli a2, 0x11, 0x4
-c093b457	<unknown>
-c0a56427	<unknown>
+c084b057	<unknown>
+c0920477	<unknown>
+c0956f87	<unknown>
+c099b477	<unknown>
+c09e9477	<unknown>
+c0c50407	<unknown>
 c0c8f657	vsetivli a2, 0x11, 0xc
-c0e50407	<unknown>
+c0f55477	<unknown>
 c1050407	vlseg7e8ff.v v8, (a0), v0.t
 c1050487	vlseg7e8ff.v v9, (a0), v0.t
 c1055407	vlseg7e16ff.v v8, (a0), v0.t
@@ -2364,14 +2976,15 @@ c1056407	vlseg7e32ff.v v8, (a0), v0.t
 c1056487	vlseg7e32ff.v v9, (a0), v0.t
 c1057407	vlseg7e64ff.v v8, (a0), v0.t
 c1057487	vlseg7e64ff.v v9, (a0), v0.t
-c1655427	<unknown>
+c1453477	<unknown>
+c1956427	<unknown>
+c1eeaff7	<unknown>
 c2000057	vwredsumu.vs v0, v0, v0
 c2000257	vwredsumu.vs v4, v0, v0
 c2001057	vfwadd.vv v0, v0, v0
 c2001257	vfwadd.vv v4, v0, v0
 c2002057	vwaddu.vv v0, v0, v0
 c2002257	vwaddu.vv v4, v0, v0
-c2003057	<unknown>
 c2005057	vfwadd.vf v0, v0, ft0
 c2005257	vfwadd.vf v4, v0, ft0
 c2006057	vwaddu.vx v0, v0, zero
@@ -2392,9 +3005,14 @@ c2057407	vlseg7e64.v v8, (a0)
 c2057427	vsseg7e64.v v8, (a0)
 c2057487	vlseg7e64.v v9, (a0)
 c20574a7	vsseg7e64.v v9, (a0)
-c2854457	<unknown>
-c296b457	<unknown>
-c2c56427	<unknown>
+c221b0d7	<unknown>
+c2750407	<unknown>
+c2907477	<unknown>
+c2950527	<unknown>
+c2983457	<unknown>
+c29d0477	<unknown>
+c2b55477	<unknown>
+c2d57f87	<unknown>
 c3050407	vlseg7e8ff.v v8, (a0)
 c3050487	vlseg7e8ff.v v9, (a0)
 c3055407	vlseg7e16ff.v v8, (a0)
@@ -2403,8 +3021,9 @@ c3056407	vlseg7e32ff.v v8, (a0)
 c3056487	vlseg7e32ff.v v9, (a0)
 c3057407	vlseg7e64ff.v v8, (a0)
 c3057487	vlseg7e64ff.v v9, (a0)
-c3250407	<unknown>
-c3b56427	<unknown>
+c3255477	<unknown>
+c3850407	<unknown>
+c3d54457	<unknown>
 c4000057	vwredsum.vs v0, v0, v0, v0.t
 c4000257	vwredsum.vs v4, v0, v0, v0.t
 c4001057	vfwredusum.vs v0, v0, v0, v0.t
@@ -2413,6 +3032,7 @@ c4002057	vwadd.vv v0, v0, v0, v0.t
 c4002257	vwadd.vv v4, v0, v0, v0.t
 c4006057	vwadd.vx v0, v0, zero, v0.t
 c4006257	vwadd.vx v4, v0, zero, v0.t
+c400d057	<unknown>
 c4050407	vluxseg7ei8.v v8, (a0), v0, v0.t
 c4050427	vsuxseg7ei8.v v8, (a0), v0, v0.t
 c4050487	vluxseg7ei8.v v9, (a0), v0, v0.t
@@ -2429,8 +3049,13 @@ c4057407	vluxseg7ei64.v v8, (a0), v0, v0.t
 c4057427	vsuxseg7ei64.v v8, (a0), v0, v0.t
 c4057487	vluxseg7ei64.v v9, (a0), v0, v0.t
 c40574a7	vsuxseg7ei64.v v9, (a0), v0, v0.t
-c490c457	<unknown>
-c4b55457	<unknown>
+c4754457	<unknown>
+c492b457	<unknown>
+c4971477	<unknown>
+c49b7477	<unknown>
+c49fd477	<unknown>
+c5254477	<unknown>
+c5b53477	<unknown>
 c6000057	vwredsum.vs v0, v0, v0
 c6000257	vwredsum.vs v4, v0, v0
 c6001057	vfwredusum.vs v0, v0, v0
@@ -2439,6 +3064,7 @@ c6002057	vwadd.vv v0, v0, v0
 c6002257	vwadd.vv v4, v0, v0
 c6006057	vwadd.vx v0, v0, zero
 c6006257	vwadd.vx v4, v0, zero
+c600a077	<unknown>
 c6050407	vluxseg7ei8.v v8, (a0), v0
 c6050427	vsuxseg7ei8.v v8, (a0), v0
 c6050487	vluxseg7ei8.v v9, (a0), v0
@@ -2455,8 +3081,13 @@ c6057407	vluxseg7ei64.v v8, (a0), v0
 c6057427	vsuxseg7ei64.v v8, (a0), v0
 c6057487	vluxseg7ei64.v v9, (a0), v0
 c60574a7	vsuxseg7ei64.v v9, (a0), v0
-c6653457	<unknown>
-c69dc457	<unknown>
+c6750477	<unknown>
+c6926477	<unknown>
+c696d457	<unknown>
+c69b4457	<unknown>
+c69fb457	<unknown>
+c7251477	<unknown>
+c7a57477	<unknown>
 c8001057	vfwsub.vv v0, v0, v0, v0.t
 c8001257	vfwsub.vv v4, v0, v0, v0.t
 c8002057	vwsubu.vv v0, v0, v0, v0.t
@@ -2465,11 +3096,11 @@ c8005057	vfwsub.vf v0, v0, ft0, v0.t
 c8005257	vfwsub.vf v4, v0, ft0, v0.t
 c8006057	vwsubu.vx v0, v0, zero, v0.t
 c8006257	vwsubu.vx v4, v0, zero, v0.t
+c8007077	<unknown>
 c8050407	vlsseg7e8.v v8, (a0), zero, v0.t
 c8050427	vssseg7e8.v v8, (a0), zero, v0.t
 c8050487	vlsseg7e8.v v9, (a0), zero, v0.t
 c80504a7	vssseg7e8.v v9, (a0), zero, v0.t
-c8054457	<unknown>
 c8055407	vlsseg7e16.v v8, (a0), zero, v0.t
 c8055427	vssseg7e16.v v8, (a0), zero, v0.t
 c8055487	vlsseg7e16.v v9, (a0), zero, v0.t
@@ -2482,14 +3113,20 @@ c8057407	vlsseg7e64.v v8, (a0), zero, v0.t
 c8057427	vssseg7e64.v v8, (a0), zero, v0.t
 c8057487	vlsseg7e64.v v9, (a0), zero, v0.t
 c80574a7	vssseg7e64.v v9, (a0), zero, v0.t
-c89a8457	<unknown>
-c9eebfd7	<unknown>
+c8654457	<unknown>
+c8923457	<unknown>
+c8969477	<unknown>
+c89b0457	<unknown>
+c89f6477	<unknown>
+c9154477	<unknown>
+c9a53477	<unknown>
 ca001057	vfwsub.vv v0, v0, v0
 ca001257	vfwsub.vv v4, v0, v0
 ca002057	vwsubu.vv v0, v0, v0
 ca002257	vwsubu.vv v4, v0, v0
 ca005057	vfwsub.vf v0, v0, ft0
 ca005257	vfwsub.vf v4, v0, ft0
+ca005277	<unknown>
 ca006057	vwsubu.vx v0, v0, zero
 ca006257	vwsubu.vx v4, v0, zero
 ca050407	vlsseg7e8.v v8, (a0), zero
@@ -2508,12 +3145,18 @@ ca057407	vlsseg7e64.v v8, (a0), zero
 ca057427	vssseg7e64.v v8, (a0), zero
 ca057487	vlsseg7e64.v v9, (a0), zero
 ca0574a7	vssseg7e64.v v9, (a0), zero
-ca974457	<unknown>
-cb950457	<unknown>
+ca650477	<unknown>
+ca91f477	<unknown>
+ca965477	<unknown>
+ca9ac457	<unknown>
+ca9f3457	<unknown>
+cb151477	<unknown>
+cba50457	<unknown>
 cc001057	vfwredosum.vs v0, v0, v0, v0.t
 cc001257	vfwredosum.vs v4, v0, v0, v0.t
 cc002057	vwsub.vv v0, v0, v0, v0.t
 cc002257	vwsub.vv v4, v0, v0, v0.t
+cc004257	<unknown>
 cc006057	vwsub.vx v0, v0, zero, v0.t
 cc006257	vwsub.vx v4, v0, zero, v0.t
 cc050407	vloxseg7ei8.v v8, (a0), v0, v0.t
@@ -2532,15 +3175,21 @@ cc057407	vloxseg7ei64.v v8, (a0), v0, v0.t
 cc057427	vsoxseg7ei64.v v8, (a0), v0, v0.t
 cc057487	vloxseg7ei64.v v9, (a0), v0, v0.t
 cc0574a7	vsoxseg7ei64.v v9, (a0), v0, v0.t
-cc913457	<unknown>
-cc9d4457	<unknown>
-cdc55457	<unknown>
+cc455477	<unknown>
+cc90e477	<unknown>
+cc94f477	<unknown>
+cc990457	<unknown>
+cc9d0477	<unknown>
+ccc51477	<unknown>
+cd452477	<unknown>
+cdc53457	<unknown>
 ce001057	vfwredosum.vs v0, v0, v0
 ce001257	vfwredosum.vs v4, v0, v0
 ce002057	vwsub.vv v0, v0, v0
 ce002257	vwsub.vv v4, v0, v0
 ce006057	vwsub.vx v0, v0, zero
 ce006257	vwsub.vx v4, v0, zero
+ce00b077	<unknown>
 ce050407	vloxseg7ei8.v v8, (a0), v0
 ce050427	vsoxseg7ei8.v v8, (a0), v0
 ce050487	vloxseg7ei8.v v9, (a0), v0
@@ -2557,9 +3206,14 @@ ce057407	vloxseg7ei64.v v8, (a0), v0
 ce057427	vsoxseg7ei64.v v8, (a0), v0
 ce057487	vloxseg7ei64.v v9, (a0), v0
 ce0574a7	vsoxseg7ei64.v v9, (a0), v0
-ce920457	<unknown>
-ce9e3457	<unknown>
-cfe54457	<unknown>
+ce654457	<unknown>
+ce91c477	<unknown>
+ce95d457	<unknown>
+ce99d477	<unknown>
+ce9de477	<unknown>
+ced57477	<unknown>
+cf650457	<unknown>
+cfe50477	<unknown>
 d0001057	vfwadd.wv v0, v0, v0, v0.t
 d0001257	vfwadd.wv v4, v0, v0, v0.t
 d0002057	vwaddu.wv v0, v0, v0, v0.t
@@ -2568,27 +3222,39 @@ d0005057	vfwadd.wf v0, v0, ft0, v0.t
 d0005257	vfwadd.wf v4, v0, ft0, v0.t
 d0006057	vwaddu.wx v0, v0, zero, v0.t
 d0006257	vwaddu.wx v4, v0, zero, v0.t
-d0356407	<unknown>
-d0900457	<unknown>
-d0998457	<unknown>
-d0c54457	<unknown>
-d1056487	<unknown>
-d1850457	<unknown>
+d0055407	<unknown>
+d0356477	<unknown>
+d084c057	<unknown>
+d091d477	<unknown>
+d0955fa7	<unknown>
+d098d477	<unknown>
+d09d4457	<unknown>
+d0b55407	<unknown>
+d0d57507	<unknown>
+d1150457	<unknown>
+d1651477	<unknown>
+d1b53457	<unknown>
+d1f57407	<unknown>
 d2001057	vfwadd.wv v0, v0, v0
 d2001257	vfwadd.wv v4, v0, v0
 d2002057	vwaddu.wv v0, v0, v0
 d2002257	vwaddu.wv v4, v0, v0
-d2004fd7	<unknown>
 d2005057	vfwadd.wf v0, v0, ft0
 d2005257	vfwadd.wf v4, v0, ft0
 d2006057	vwaddu.wx v0, v0, zero
 d2006257	vwaddu.wx v4, v0, zero
-d2553457	<unknown>
-d2930457	<unknown>
-d29c8457	<unknown>
-d2d53457	<unknown>
-d3150407	<unknown>
-d3957407	<unknown>
+d2057fa7	<unknown>
+d2554477	<unknown>
+d2855f87	<unknown>
+d2934477	<unknown>
+d295e477	<unknown>
+d29a4477	<unknown>
+d29eb477	<unknown>
+d2b57fa7	<unknown>
+d2f53477	<unknown>
+d3256477	<unknown>
+d3757427	<unknown>
+d3d50407	<unknown>
 d4000057	vwsll.vv v0, v0, v0, v0.t
 d4000257	vwsll.vv v4, v0, v0, v0.t
 d4002057	vwadd.wv v0, v0, v0, v0.t
@@ -2599,12 +3265,18 @@ d4004057	vwsll.vx v0, v0, zero, v0.t
 d4004257	vwsll.vx v4, v0, zero, v0.t
 d4006057	vwadd.wx v0, v0, zero, v0.t
 d4006257	vwadd.wx v4, v0, zero, v0.t
-d4055607	<unknown>
-d4845457	<unknown>
-d4957407	<unknown>
-d4b574a7	<unknown>
-d5055607	<unknown>
-d5855407	<unknown>
+d4007ff7	<unknown>
+d4255407	<unknown>
+d4757407	<unknown>
+d4913477	<unknown>
+d49554a7	<unknown>
+d498e477	<unknown>
+d49dc477	<unknown>
+d4b56527	<unknown>
+d4e56427	<unknown>
+d5253477	<unknown>
+d5756427	<unknown>
+d5d50477	<unknown>
 d6000057	vwsll.vv v0, v0, v0
 d6000257	vwsll.vv v4, v0, v0
 d6002057	vwadd.wv v0, v0, v0
@@ -2615,12 +3287,18 @@ d6004057	vwsll.vx v0, v0, zero
 d6004257	vwsll.vx v4, v0, zero
 d6006057	vwadd.wx v0, v0, zero
 d6006257	vwadd.wx v4, v0, zero
-d6051457	<unknown>
-d6755407	<unknown>
-d6956487	<unknown>
-d6b56527	<unknown>
-d7051457	<unknown>
-d7755457	<unknown>
+d600c077	<unknown>
+d6256477	<unknown>
+d6842477	<unknown>
+d6918477	<unknown>
+d6955fa7	<unknown>
+d6993477	<unknown>
+d69e1457	<unknown>
+d6b57427	<unknown>
+d6f50427	<unknown>
+d7256407	<unknown>
+d7850427	<unknown>
+d7d55407	<unknown>
 d8001057	vfwsub.wv v0, v0, v0, v0.t
 d8001257	vfwsub.wv v4, v0, v0, v0.t
 d8002057	vwsubu.wv v0, v0, v0, v0.t
@@ -2629,13 +3307,19 @@ d8005057	vfwsub.wf v0, v0, ft0, v0.t
 d8005257	vfwsub.wf v4, v0, ft0, v0.t
 d8006057	vwsubu.wx v0, v0, zero, v0.t
 d8006257	vwsubu.wx v4, v0, zero, v0.t
-d800b057	<unknown>
-d8555407	<unknown>
-d8934457	<unknown>
-d89cc457	<unknown>
-d8d55407	<unknown>
-d9150457	<unknown>
-d9a50407	<unknown>
+d800d077	<unknown>
+d8256407	<unknown>
+d8756477	<unknown>
+d890e477	<unknown>
+d8950527	<unknown>
+d897e477	<unknown>
+d89c4477	<unknown>
+d8a57407	<unknown>
+d8d55527	<unknown>
+d9056487	<unknown>
+d9550457	<unknown>
+d9a51477	<unknown>
+d9eecfd7	<unknown>
 da001057	vfwsub.wv v0, v0, v0
 da001257	vfwsub.wv v4, v0, v0
 da002057	vwsubu.wv v0, v0, v0
@@ -2644,38 +3328,55 @@ da005057	vfwsub.wf v0, v0, ft0
 da005257	vfwsub.wf v4, v0, ft0
 da006057	vwsubu.wx v0, v0, zero
 da006257	vwsubu.wx v4, v0, zero
-da0554a7	<unknown>
-da750427	<unknown>
-da950627	<unknown>
-da9fc457	<unknown>
-dad56f87	<unknown>
-db257407	<unknown>
-dbb56407	<unknown>
+da056407	<unknown>
+da453477	<unknown>
+da850507	<unknown>
+da925477	<unknown>
+da956fa7	<unknown>
+da995477	<unknown>
+da9dc457	<unknown>
+dab56407	<unknown>
+dae52477	<unknown>
+db156407	<unknown>
+db656477	<unknown>
+dbb57427	<unknown>
+dc001257	<unknown>
 dc002057	vwsub.wv v0, v0, v0, v0.t
 dc002257	vwsub.wv v4, v0, v0, v0.t
 dc006057	vwsub.wx v0, v0, zero, v0.t
 dc006257	vwsub.wx v4, v0, zero, v0.t
-dc056427	<unknown>
-dc655457	<unknown>
-dc925457	<unknown>
-dc981457	<unknown>
-dcb50507	<unknown>
-dcd57fa7	<unknown>
-dd257427	<unknown>
-dda54457	<unknown>
+dc150407	<unknown>
+dc550407	<unknown>
+dc850607	<unknown>
+dc920457	<unknown>
+dc955407	<unknown>
+dc97e477	<unknown>
+dc9ba477	<unknown>
+dc9f5477	<unknown>
+dcc53457	<unknown>
+dcf54457	<unknown>
+dd255407	<unknown>
+dd750477	<unknown>
+ddb56427	<unknown>
+ddf56427	<unknown>
 de002057	vwsub.wv v0, v0, v0
 de002257	vwsub.wv v4, v0, v0
 de006057	vwsub.wx v0, v0, zero
 de006257	vwsub.wx v4, v0, zero
-de00d057	<unknown>
-de455427	<unknown>
-de857627	<unknown>
-de957fa7	<unknown>
-de9f1457	<unknown>
-ded55487	<unknown>
-df057f87	<unknown>
-df853457	<unknown>
-dff54457	<unknown>
+de056f87	<unknown>
+de453477	<unknown>
+de84c077	<unknown>
+de918457	<unknown>
+de950507	<unknown>
+de976477	<unknown>
+de9b2477	<unknown>
+de9ed477	<unknown>
+deb57507	<unknown>
+dee56477	<unknown>
+df157427	<unknown>
+df655407	<unknown>
+dfb50477	<unknown>
+dff50477	<unknown>
 e0001057	vfwmul.vv v0, v0, v0, v0.t
 e0001257	vfwmul.vv v4, v0, v0, v0.t
 e0002057	vwmulu.vv v0, v0, v0, v0.t
@@ -2700,20 +3401,26 @@ e0057407	vlseg8e64.v v8, (a0), v0.t
 e0057427	vsseg8e64.v v8, (a0), v0.t
 e0057487	vlseg8e64.v v9, (a0), v0.t
 e00574a7	vsseg8e64.v v9, (a0), v0.t
-e0755407	<unknown>
-e0954457	<unknown>
-e0a53457	<unknown>
-e0d57487	<unknown>
+e021b0f7	<unknown>
+e0656477	<unknown>
+e0900477	<unknown>
+e0947477	<unknown>
+e0970477	<unknown>
+e09b7477	<unknown>
+e09fd477	<unknown>
+e0d504a7	<unknown>
 e1050407	vlseg8e8ff.v v8, (a0), v0.t
 e1050487	vlseg8e8ff.v v9, (a0), v0.t
 e1055407	vlseg8e16ff.v v8, (a0), v0.t
+e1055427	<unknown>
 e1055487	vlseg8e16ff.v v9, (a0), v0.t
 e1056407	vlseg8e32ff.v v8, (a0), v0.t
 e1056487	vlseg8e32ff.v v9, (a0), v0.t
 e1057407	vlseg8e64ff.v v8, (a0), v0.t
 e1057487	vlseg8e64ff.v v9, (a0), v0.t
-e1550407	<unknown>
-e1d57407	<unknown>
+e1550477	<unknown>
+e1a52477	<unknown>
+e1eecff7	<unknown>
 e2001057	vfwmul.vv v0, v0, v0
 e2001257	vfwmul.vv v4, v0, v0
 e2002057	vwmulu.vv v0, v0, v0
@@ -2738,25 +3445,31 @@ e2057407	vlseg8e64.v v8, (a0)
 e2057427	vsseg8e64.v v8, (a0)
 e2057487	vlseg8e64.v v9, (a0)
 e20574a7	vsseg8e64.v v9, (a0)
-e2556427	<unknown>
+e22180d7	<unknown>
+e2655407	<unknown>
 e2850407	vl8re8.v v8, (a0)
 e2850427	vs8r.v v8, (a0)
 e2855407	vl8re16.v v8, (a0)
 e2856407	vl8re32.v v8, (a0)
 e2857407	vl8re64.v v8, (a0)
-e294b457	<unknown>
-e29e3457	<unknown>
-e2d55f87	<unknown>
+e2900477	<unknown>
+e2947477	<unknown>
+e2970477	<unknown>
+e29b7477	<unknown>
+e29fd477	<unknown>
+e2d504a7	<unknown>
 e3050407	vlseg8e8ff.v v8, (a0)
 e3050487	vlseg8e8ff.v v9, (a0)
 e3055407	vlseg8e16ff.v v8, (a0)
+e3055427	<unknown>
 e3055487	vlseg8e16ff.v v9, (a0)
 e3056407	vlseg8e32ff.v v8, (a0)
 e3056487	vlseg8e32ff.v v9, (a0)
 e3057407	vlseg8e64ff.v v8, (a0)
 e3057487	vlseg8e64ff.v v9, (a0)
-e3356427	<unknown>
-e3c55427	<unknown>
+e3550477	<unknown>
+e3a52477	<unknown>
+e3eecff7	<unknown>
 e4050407	vluxseg8ei8.v v8, (a0), v0, v0.t
 e4050427	vsuxseg8ei8.v v8, (a0), v0, v0.t
 e4050487	vluxseg8ei8.v v9, (a0), v0, v0.t
@@ -2771,13 +3484,19 @@ e4056487	vluxseg8ei32.v v9, (a0), v0, v0.t
 e40564a7	vsuxseg8ei32.v v9, (a0), v0, v0.t
 e4057407	vluxseg8ei64.v v8, (a0), v0, v0.t
 e4057427	vsuxseg8ei64.v v8, (a0), v0, v0.t
+e4057477	<unknown>
 e4057487	vluxseg8ei64.v v9, (a0), v0, v0.t
 e40574a7	vsuxseg8ei64.v v9, (a0), v0, v0.t
-e4350457	<unknown>
-e492e457	<unknown>
-e499d457	<unknown>
-e4b54457	<unknown>
-e5953457	<unknown>
+e4653457	<unknown>
+e490e477	<unknown>
+e4942477	<unknown>
+e4976457	<unknown>
+e49aa457	<unknown>
+e49dd477	<unknown>
+e4c51477	<unknown>
+e5255457	<unknown>
+e5951457	<unknown>
+e5eecff7	<unknown>
 e6050407	vluxseg8ei8.v v8, (a0), v0
 e6050427	vsuxseg8ei8.v v8, (a0), v0
 e6050487	vluxseg8ei8.v v9, (a0), v0
@@ -2794,11 +3513,17 @@ e6057407	vluxseg8ei64.v v8, (a0), v0
 e6057427	vsuxseg8ei64.v v8, (a0), v0
 e6057487	vluxseg8ei64.v v9, (a0), v0
 e60574a7	vsuxseg8ei64.v v9, (a0), v0
-e621a0d7	<unknown>
-e6921457	<unknown>
-e6990457	<unknown>
-e69fe457	<unknown>
-e7755457	<unknown>
+e6150477	<unknown>
+e6654457	<unknown>
+e6910457	<unknown>
+e6943477	<unknown>
+e6977477	<unknown>
+e69ab457	<unknown>
+e69de477	<unknown>
+e6c52477	<unknown>
+e7256457	<unknown>
+e7952457	<unknown>
+e7eedff7	<unknown>
 e8002057	vwmulsu.vv v0, v0, v0, v0.t
 e8002257	vwmulsu.vv v4, v0, v0, v0.t
 e8006057	vwmulsu.vx v0, v0, zero, v0.t
@@ -2819,12 +3544,18 @@ e8057407	vlsseg8e64.v v8, (a0), zero, v0.t
 e8057427	vssseg8e64.v v8, (a0), zero, v0.t
 e8057487	vlsseg8e64.v v9, (a0), zero, v0.t
 e80574a7	vssseg8e64.v v9, (a0), zero, v0.t
-e821b0d7	<unknown>
-e894d457	<unknown>
-e89e9457	<unknown>
-e9a54457	<unknown>
+e82180d7	<unknown>
+e8843477	<unknown>
+e8927477	<unknown>
+e8963457	<unknown>
+e899e477	<unknown>
+e89da477	<unknown>
+e8c55477	<unknown>
+e9451477	<unknown>
+e9b55457	<unknown>
 ea002057	vwmulsu.vv v0, v0, v0
 ea002257	vwmulsu.vv v4, v0, v0
+ea005077	<unknown>
 ea006057	vwmulsu.vx v0, v0, zero
 ea006257	vwmulsu.vx v4, v0, zero
 ea050407	vlsseg8e8.v v8, (a0), zero
@@ -2843,12 +3574,21 @@ ea057407	vlsseg8e64.v v8, (a0), zero
 ea057427	vssseg8e64.v v8, (a0), zero
 ea057487	vlsseg8e64.v v9, (a0), zero
 ea0574a7	vssseg8e64.v v9, (a0), zero
-ea840457	<unknown>
-ea983457	<unknown>
-ead55457	<unknown>
-ec000257	<unknown>
+ea454477	<unknown>
+ea908477	<unknown>
+ea944457	<unknown>
+ea980457	<unknown>
+ea9bb477	<unknown>
+ea9f7477	<unknown>
+eb053457	<unknown>
+eb756477	<unknown>
+ebeeaff7	<unknown>
+ec001057	vfwmaccbf16.vv v0, v0, v0, v0.t
+ec001257	vfwmaccbf16.vv v4, v0, v0, v0.t
 ec002057	vwmul.vv v0, v0, v0, v0.t
 ec002257	vwmul.vv v4, v0, v0, v0.t
+ec005057	vfwmaccbf16.vf v0, ft0, v0, v0.t
+ec005257	vfwmaccbf16.vf v4, ft0, v0, v0.t
 ec006057	vwmul.vx v0, v0, zero, v0.t
 ec006257	vwmul.vx v4, v0, zero, v0.t
 ec050407	vloxseg8ei8.v v8, (a0), v0, v0.t
@@ -2867,11 +3607,20 @@ ec057407	vloxseg8ei64.v v8, (a0), v0, v0.t
 ec057427	vsoxseg8ei64.v v8, (a0), v0, v0.t
 ec057487	vloxseg8ei64.v v9, (a0), v0, v0.t
 ec0574a7	vsoxseg8ei64.v v9, (a0), v0, v0.t
-ec91c457	<unknown>
-ec9b8457	<unknown>
-ed453457	<unknown>
+ec21e0f7	<unknown>
+ec854477	<unknown>
+ec943477	<unknown>
+ec98a477	<unknown>
+ec9d0477	<unknown>
+ecc57477	<unknown>
+ed555477	<unknown>
+ede54457	<unknown>
+ee001057	vfwmaccbf16.vv v0, v0, v0
+ee001257	vfwmaccbf16.vv v4, v0, v0
 ee002057	vwmul.vv v0, v0, v0
 ee002257	vwmul.vv v4, v0, v0
+ee005057	vfwmaccbf16.vf v0, ft0, v0
+ee005257	vfwmaccbf16.vf v4, ft0, v0
 ee006057	vwmul.vx v0, v0, zero
 ee006257	vwmul.vx v4, v0, zero
 ee050407	vloxseg8ei8.v v8, (a0), v0
@@ -2890,10 +3639,14 @@ ee057407	vloxseg8ei64.v v8, (a0), v0
 ee057427	vsoxseg8ei64.v v8, (a0), v0
 ee057487	vloxseg8ei64.v v9, (a0), v0
 ee0574a7	vsoxseg8ei64.v v9, (a0), v0
-ee21d0d7	<unknown>
-ee951457	<unknown>
-ee9ec457	<unknown>
-efb50457	<unknown>
+ee21b0d7	<unknown>
+ee851477	<unknown>
+ee940457	<unknown>
+ee986477	<unknown>
+ee9cc477	<unknown>
+eec53477	<unknown>
+ef552477	<unknown>
+efe50477	<unknown>
 f0001057	vfwmacc.vv v0, v0, v0, v0.t
 f0001257	vfwmacc.vv v4, v0, v0, v0.t
 f0002057	vwmaccu.vv v0, v0, v0, v0.t
@@ -2902,13 +3655,19 @@ f0005057	vfwmacc.vf v0, ft0, v0, v0.t
 f0005257	vfwmacc.vf v4, ft0, v0, v0.t
 f0006057	vwmaccu.vx v0, zero, v0, v0.t
 f0006257	vwmaccu.vx v4, zero, v0, v0.t
-f021b0d7	<unknown>
-f0856407	<unknown>
-f0963457	<unknown>
-f0b56507	<unknown>
-f1050507	<unknown>
-f1654457	<unknown>
-f1eecfd7	<unknown>
+f0055487	<unknown>
+f0357477	<unknown>
+f084e077	<unknown>
+f0920457	<unknown>
+f0956477	<unknown>
+f0990457	<unknown>
+f09d6477	<unknown>
+f0b55487	<unknown>
+f0d57627	<unknown>
+f1152477	<unknown>
+f1653477	<unknown>
+f1b54477	<unknown>
+f2000057	<unknown>
 f2001057	vfwmacc.vv v0, v0, v0
 f2001257	vfwmacc.vv v4, v0, v0
 f2002057	vwmaccu.vv v0, v0, v0
@@ -2917,27 +3676,39 @@ f2005057	vfwmacc.vf v0, ft0, v0
 f2005257	vfwmacc.vf v4, ft0, v0
 f2006057	vwmaccu.vx v0, zero, v0
 f2006257	vwmaccu.vx v4, zero, v0
-f2355407	<unknown>
-f2857f87	<unknown>
-f2993457	<unknown>
+f2150457	<unknown>
+f2555477	<unknown>
+f2856427	<unknown>
+f2937477	<unknown>
+f2960477	<unknown>
+f29a7477	<unknown>
+f29ed477	<unknown>
 f2c50457	<unknown>
-f3056407	<unknown>
-f3850407	<unknown>
+f2f55407	<unknown>
+f3257477	<unknown>
+f3850427	<unknown>
+f3d50477	<unknown>
 f4001057	vfwnmacc.vv v0, v0, v0, v0.t
 f4001257	vfwnmacc.vv v4, v0, v0, v0.t
 f4002057	vwmacc.vv v0, v0, v0, v0.t
 f4002257	vwmacc.vv v4, v0, v0, v0.t
-f4004057	<unknown>
 f4005057	vfwnmacc.vf v0, ft0, v0, v0.t
 f4005257	vfwnmacc.vf v4, ft0, v0, v0.t
 f4006057	vwmacc.vx v0, zero, v0, v0.t
 f4006257	vwmacc.vx v4, zero, v0, v0.t
-f4550427	<unknown>
-f492b457	<unknown>
-f49c3457	<unknown>
-f4d50f87	<unknown>
-f5057f87	<unknown>
-f5956407	<unknown>
+f4007ff7	<unknown>
+f4251477	<unknown>
+f4753457	<unknown>
+f4908457	<unknown>
+f494e477	<unknown>
+f4978457	<unknown>
+f49be477	<unknown>
+f4a53477	<unknown>
+f4d53477	<unknown>
+f5055507	<unknown>
+f5455477	<unknown>
+f5956427	<unknown>
+f5e57407	<unknown>
 f6001057	vfwnmacc.vv v0, v0, v0
 f6001257	vfwnmacc.vv v4, v0, v0
 f6002057	vwmacc.vv v0, v0, v0
@@ -2946,55 +3717,78 @@ f6005057	vfwnmacc.vf v0, ft0, v0
 f6005257	vfwnmacc.vf v4, ft0, v0
 f6006057	vwmacc.vx v0, zero, v0
 f6006257	vwmacc.vx v4, zero, v0
-f6054457	<unknown>
-f6656427	<unknown>
-f69504a7	<unknown>
-f69f3457	<unknown>
-f6d56507	<unknown>
-f7255407	<unknown>
-f7b53457	<unknown>
+f6055477	<unknown>
+f6357427	<unknown>
+f684d077	<unknown>
+f691f477	<unknown>
+f6956427	<unknown>
+f698f477	<unknown>
+f69d5477	<unknown>
+f6b55477	<unknown>
+f6d57607	<unknown>
+f7151477	<unknown>
+f7653457	<unknown>
+f7b54457	<unknown>
+f7f57477	<unknown>
 f8001057	vfwmsac.vv v0, v0, v0, v0.t
 f8001257	vfwmsac.vv v4, v0, v0, v0.t
 f8005057	vfwmsac.vf v0, ft0, v0, v0.t
 f8005257	vfwmsac.vf v4, ft0, v0, v0.t
 f8006057	vwmaccus.vx v0, zero, v0, v0.t
 f8006257	vwmaccus.vx v4, zero, v0, v0.t
-f8056487	<unknown>
-f8752457	<unknown>
-f8948457	<unknown>
-f89ba457	<unknown>
-f8c55407	<unknown>
-f9055fa7	<unknown>
-f9753457	<unknown>
-f9f50427	<unknown>
+f8057607	<unknown>
+f8550427	<unknown>
+f8852477	<unknown>
+f8927477	<unknown>
+f8956527	<unknown>
+f898d477	<unknown>
+f89ce477	<unknown>
+f8b50477	<unknown>
+f8d55f87	<unknown>
+f9056487	<unknown>
+f9457427	<unknown>
+f9956427	<unknown>
+f9e55427	<unknown>
 fa001057	vfwmsac.vv v0, v0, v0
 fa001257	vfwmsac.vv v4, v0, v0
 fa005057	vfwmsac.vf v0, ft0, v0
 fa005257	vfwmsac.vf v4, ft0, v0
 fa006057	vwmaccus.vx v0, zero, v0
 fa006257	vwmaccus.vx v4, zero, v0
-fa257407	<unknown>
-fa8564a7	<unknown>
-fa957607	<unknown>
-faa56427	<unknown>
-fad57507	<unknown>
-fb257427	<unknown>
-fbb50407	<unknown>
+fa050627	<unknown>
+fa350457	<unknown>
+fa757477	<unknown>
+fa90c477	<unknown>
+fa94d477	<unknown>
+fa973477	<unknown>
+fa9b4457	<unknown>
+fa9f4477	<unknown>
+fac54457	<unknown>
+faf56407	<unknown>
+fb257477	<unknown>
+fb756477	<unknown>
+fbc55477	<unknown>
 fc001057	vfwnmsac.vv v0, v0, v0, v0.t
 fc001257	vfwnmsac.vv v4, v0, v0, v0.t
 fc002057	vwmaccsu.vv v0, v0, v0, v0.t
 fc002257	vwmaccsu.vv v4, v0, v0, v0.t
+fc004057	<unknown>
 fc005057	vfwnmsac.vf v0, ft0, v0, v0.t
 fc005257	vfwnmsac.vf v4, ft0, v0, v0.t
 fc006057	vwmaccsu.vx v0, zero, v0, v0.t
 fc006257	vwmaccsu.vx v4, zero, v0, v0.t
-fc055f87	<unknown>
-fc755427	<unknown>
-fc955407	<unknown>
-fca54457	<unknown>
-fcd574a7	<unknown>
-fd353457	<unknown>
-fdc50427	<unknown>
+fc2180f7	<unknown>
+fc655427	<unknown>
+fc857627	<unknown>
+fc944457	<unknown>
+fc96d477	<unknown>
+fc9b4457	<unknown>
+fc9fb457	<unknown>
+fcd50427	<unknown>
+fd050627	<unknown>
+fd357427	<unknown>
+fd950407	<unknown>
+fde50457	<unknown>
 fe001057	vfwnmsac.vv v0, v0, v0
 fe001257	vfwnmsac.vv v4, v0, v0
 fe002057	vwmaccsu.vv v0, v0, v0
@@ -3003,10 +3797,16 @@ fe005057	vfwnmsac.vf v0, ft0, v0
 fe005257	vfwnmsac.vf v4, ft0, v0
 fe006057	vwmaccsu.vx v0, zero, v0
 fe006257	vwmaccsu.vx v4, zero, v0
-fe057607	<unknown>
-fe850607	<unknown>
-fe956f87	<unknown>
-feb53457	<unknown>
-fef50407	<unknown>
-ff457427	<unknown>
-ffd56427	<unknown>
+fe050507	<unknown>
+fe350477	<unknown>
+fe843477	<unknown>
+fe914477	<unknown>
+fe954457	<unknown>
+fe984477	<unknown>
+fe9cb477	<unknown>
+feb50507	<unknown>
+fed564a7	<unknown>
+ff057427	<unknown>
+ff555427	<unknown>
+ffa56407	<unknown>
+fff51477	<unknown>

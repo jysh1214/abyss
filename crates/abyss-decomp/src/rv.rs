@@ -1,6 +1,8 @@
-//! RISC-V instruction decoder and formatter for the RVA23 profile: RV64GC here (I, M,
-//! A, F, D, C, Zicsr, Zifencei), the vector extension in [`crate::rvv`], the other
-//! scalar extensions of the profile in [`crate::rvx`].
+//! RISC-V instruction decoder and formatter for the RVA23 profiles: RV64GC here (I, M,
+//! A, F, D, C, Zicsr, Zifencei, and the half precision of Zfh in the same
+//! instructions), the vector extension and vector cryptography in [`crate::rvv`], the
+//! other scalar extensions, mandatory and optional, and what the supervisor profile
+//! adds in [`crate::rvx`].
 //!
 //! Anything outside those extensions decodes as [`Op::Invalid`] with the length the low
 //! bits announce (two bytes unless the low two bits are `11`, then four).
@@ -223,6 +225,8 @@ pub struct RvInsn {
     pub aux: u16,
     /// Atomic width: true for `.d`. Float precision: true for double.
     pub wide: bool,
+    /// Float precision: half (Zfh). `wide` is false then.
+    pub half: bool,
     /// Raw instruction bits.
     pub raw: u32,
 }
@@ -248,7 +252,19 @@ impl RvInsn {
             rm: 0,
             aux: 0,
             wide: false,
+            half: false,
             raw,
+        }
+    }
+
+    /// `s`, `d` or `h`: the suffix of a floating-point instruction of this precision.
+    pub fn fp_suffix(&self) -> &'static str {
+        if self.half {
+            "h"
+        } else if self.wide {
+            "d"
+        } else {
+            "s"
         }
     }
 }
@@ -605,10 +621,11 @@ fn decode32(w: u32) -> RvInsn {
         }
         0x43 | 0x47 | 0x4b | 0x4f => {
             let fmt = (w >> 25) & 3;
-            if fmt > 1 || !valid_rm(f3) {
+            if fmt > 2 || !valid_rm(f3) {
                 return bad;
             }
             i.wide = fmt == 1;
+            i.half = fmt == 2;
             i.rs3 = (w >> 27) as u8;
             i.rm = f3 as u8;
             match opc {
@@ -620,10 +637,11 @@ fn decode32(w: u32) -> RvInsn {
         }
         0x53 => {
             let fmt = f7 & 3;
-            if fmt > 1 {
+            if fmt > 2 {
                 return bad;
             }
             i.wide = fmt == 1;
+            i.half = fmt == 2;
             i.rm = f3 as u8;
             match f7 >> 2 {
                 0x00 | 0x01 | 0x02 | 0x03 => {
@@ -683,13 +701,14 @@ fn decode32(w: u32) -> RvInsn {
                     }
                     i.rm = 0;
                     match f3 {
-                        0 => Op::FmvToInt,
+                        // fmv.x.h is decoded with Zfhmin.
+                        0 if !i.half => Op::FmvToInt,
                         1 => Op::Fclass,
                         _ => return bad,
                     }
                 }
                 0x1e => {
-                    if rs2 != 0 || f3 != 0 {
+                    if rs2 != 0 || f3 != 0 || i.half {
                         return bad;
                     }
                     i.rm = 0;
@@ -1207,7 +1226,7 @@ impl Num {
 }
 
 fn base_mnemonic(i: &RvInsn) -> String {
-    let fp = |s: &str| format!("{s}.{}", if i.wide { "d" } else { "s" });
+    let fp = |s: &str| format!("{s}.{}", i.fp_suffix());
     let amo = |s: &str| {
         let sfx = match i.aux & 3 {
             0 => "",
@@ -1323,11 +1342,11 @@ fn base_mnemonic(i: &RvInsn) -> String {
         Op::Fmax => return fp("fmax"),
         Op::FcvtToInt => {
             let t = ["w", "wu", "l", "lu"][(i.imm & 3) as usize];
-            return format!("fcvt.{t}.{}", if i.wide { "d" } else { "s" });
+            return format!("fcvt.{t}.{}", i.fp_suffix());
         }
         Op::FcvtFromInt => {
             let t = ["w", "wu", "l", "lu"][(i.imm & 3) as usize];
-            return format!("fcvt.{}.{t}", if i.wide { "d" } else { "s" });
+            return format!("fcvt.{}.{t}", i.fp_suffix());
         }
         Op::FcvtFF => {
             return if i.wide {
@@ -1577,10 +1596,11 @@ fn format_noalias(i: &RvInsn, addr: u64) -> String {
 /// Public spelling. Aliases applied (and only these):
 /// `nop`, `li`, `mv`, `not`, `neg`, `negw`, `sext.w`, `seqz`, `snez`, `sltz`, `sgtz`,
 /// `beqz`, `bnez`, `blez`, `bgez`, `bltz`, `bgtz`, `j`, `jal <target>` (rd = ra),
-/// `jr`, `jalr <reg>` (rd = ra, offset 0), `ret`, `fmv.s/d`, `fneg.s/d`, `fabs.s/d`.
+/// `jr`, `jalr <reg>` (rd = ra, offset 0), `ret`, `fmv.s/d/h`, `fneg.s/d/h`,
+/// `fabs.s/d/h`, and the hints `pause`, `ntl.*`, `lpad` and `zext.w`.
 fn format_alias(i: &RvInsn, addr: u64) -> String {
     let tgt = || format!("0x{:x}", addr.wrapping_add(i.imm as u64));
-    let fsfx = if i.wide { "d" } else { "s" };
+    let fsfx = i.fp_suffix();
     match i.op {
         Op::Addi if i.rd == 0 && i.rs1 == 0 && i.imm == 0 => "nop".into(),
         Op::Addi if i.rs1 == 0 && i.rd != 0 => format!("li {}, {}", x(i.rd), i.imm),
@@ -1612,6 +1632,8 @@ fn format_alias(i: &RvInsn, addr: u64) -> String {
         Op::Fsgnjx if i.rs1 == i.rs2 => format!("fabs.{fsfx} {}, {}", f(i.rd), f(i.rs1)),
         // Hints that are instructions of the base set with nothing to do.
         Op::Fence if i.aux == 0x10 => "pause".into(),
+        // Where an indirect jump may land (Zicfilp), with the label it must carry.
+        Op::Auipc if i.rd == 0 => format!("lpad {}", ((i.imm >> 12) as u64) & 0xfffff),
         Op::Add if i.rd == 0 && i.rs1 == 0 && (2..=5).contains(&i.rs2) => {
             ["ntl.p1", "ntl.pall", "ntl.s1", "ntl.all"][i.rs2 as usize - 2].into()
         }

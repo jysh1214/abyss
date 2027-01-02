@@ -1,8 +1,18 @@
-//! The scalar extensions the RVA23 profile adds to RV64GC: decoding and text.
+//! The scalar extensions the RVA23 profiles add to RV64GC: decoding and text.
 //!
-//! Zba, Zbb, Zbs (bit manipulation), Zicond, Zcb (more compressed forms), Zfa and
-//! Zfhmin (floating point), Zicbom / Zicboz / Zicbop (cache blocks), Zawrs, Zimop and
-//! Zcmop (may-be-operations, with the shadow-stack names they have under Zicfiss).
+//! Mandatory for a program (RVA23U64): Zba, Zbb, Zbs (bit manipulation), Zicond, Zcb
+//! (more compressed forms), Zfa and Zfhmin (floating point), Zicbom / Zicboz / Zicbop
+//! (cache blocks), Zawrs, Zimop and Zcmop (may-be-operations, with the shadow-stack
+//! names they have under Zicfiss).
+//!
+//! Optional there: Zbc (carry-less multiplication), Zabha and Zacas (atomics on bytes
+//! and halfwords, compare and swap), Zfbfmin (the other sixteen-bit float format) and
+//! what Zicfiss has beyond the may-be-operations. The half precision arithmetic of Zfh
+//! is decoded with the base instructions in [`crate::rv`]; its Zfa forms are here.
+//!
+//! Mandatory for a kernel or hypervisor (RVA23S64): the privileged instructions, the
+//! hypervisor's (H) and the finer invalidation of address translations (Svinval).
+//!
 //! The fields live in [`RvInsn`] like those of the base instructions; [`XOp`] says which
 //! instruction it is.
 
@@ -96,6 +106,59 @@ pub enum XOp {
     Dret,
     Wfi,
     SfenceVma,
+    // Svinval
+    SinvalVma,
+    SfenceWInval,
+    SfenceInvalIr,
+    HinvalVvma,
+    HinvalGvma,
+    // H: the hypervisor's instructions. `imm` of `Hlv` indexes [`HLV_NAMES`]; `imm` of
+    // `Hsv` is the width (0..=3 for b, h, w, d).
+    HfenceVvma,
+    HfenceGvma,
+    Hlv,
+    Hsv,
+    // Zbc
+    Clmul,
+    Clmulh,
+    Clmulr,
+    /// Zabha: an atomic operation of the A extension on a byte or (`wide`) a halfword;
+    /// `imm` is the operation (the funct5 field), `aux` the ordering as for the others.
+    AmoSmall,
+    /// Zacas: compare and swap. `imm` is the width (0..=4 for b, h, w, d, q; the narrow
+    /// two need Zabha as well).
+    Amocas,
+    /// Zicfiss: swap with a word of the shadow stack. `wide` selects .d.
+    Ssamoswap,
+    // Zfbfmin: conversions between single precision and the sixteen-bit format with
+    // eight exponent bits
+    FcvtBf16S,
+    FcvtSBf16,
+}
+
+/// The guest loads of the hypervisor extension, by `imm` of [`XOp::Hlv`].
+pub const HLV_NAMES: [&str; 9] = [
+    "hlv.b", "hlv.bu", "hlv.h", "hlv.hu", "hlvx.hu", "hlv.w", "hlv.wu", "hlvx.wu", "hlv.d",
+];
+
+/// Width letters of the atomic instructions, by log2 of the width in bytes.
+const WIDTHS: [&str; 5] = ["b", "h", "w", "d", "q"];
+
+/// Name of the atomic operation with this funct5 field (Zaamo; Zabha has the same on
+/// narrower memory).
+pub fn amo_name(f5: i64) -> Option<&'static str> {
+    Some(match f5 {
+        0 => "amoadd",
+        1 => "amoswap",
+        4 => "amoxor",
+        8 => "amoor",
+        12 => "amoand",
+        16 => "amomin",
+        20 => "amomax",
+        24 => "amominu",
+        28 => "amomaxu",
+        _ => return None,
+    })
 }
 
 impl XOp {
@@ -177,6 +240,7 @@ fn ext(w: u32, len: u8, op: XOp) -> RvInsn {
         rm: 0,
         aux: 0,
         wide: false,
+        half: false,
         raw: w,
     }
 }
@@ -205,6 +269,9 @@ pub fn decode32(w: u32) -> Option<RvInsn> {
             (0x20, 7) => Andn,
             (0x20, 6) => Orn,
             (0x20, 4) => Xnor,
+            (0x05, 1) => Clmul,
+            (0x05, 2) => Clmulr,
+            (0x05, 3) => Clmulh,
             (0x05, 4) => Min,
             (0x05, 5) => Minu,
             (0x05, 6) => Max,
@@ -297,6 +364,30 @@ pub fn decode32(w: u32) -> Option<RvInsn> {
                 _ => return None,
             }
         }
+        0x2f => {
+            let f5 = (w >> 27) as i64;
+            i.aux = ((w >> 25) & 3) as u16;
+            match (f5, f3) {
+                (5, 0..=4) => {
+                    // Sixteen bytes are two registers each: even ones.
+                    if f3 == 4 && (rd | rs2) & 1 != 0 {
+                        return None;
+                    }
+                    i.imm = f3 as i64;
+                    Amocas
+                }
+                (9, 2 | 3) => {
+                    i.wide = f3 == 3;
+                    Ssamoswap
+                }
+                (_, 0 | 1) if amo_name(f5).is_some() => {
+                    i.imm = f5;
+                    i.wide = f3 == 1;
+                    AmoSmall
+                }
+                _ => return None,
+            }
+        }
         0x0f => {
             if f3 != 2 || rd != 0 {
                 return None;
@@ -322,12 +413,49 @@ pub fn decode32(w: u32) -> Option<RvInsn> {
                     0x3020_0073 => Mret,
                     0x7b20_0073 => Dret,
                     0x1050_0073 => Wfi,
-                    _ if f7 == 0x09 && rd == 0 => {
+                    0x1800_0073 => SfenceWInval,
+                    0x1810_0073 => SfenceInvalIr,
+                    _ if rd == 0 && matches!(f7, 0x09 | 0x0b | 0x11 | 0x13 | 0x31 | 0x33) => {
                         i.rs1 = rs1 as u8;
                         i.rs2 = rs2 as u8;
-                        SfenceVma
+                        match f7 {
+                            0x09 => SfenceVma,
+                            0x0b => SinvalVma,
+                            0x11 => HfenceVvma,
+                            0x13 => HinvalVvma,
+                            0x31 => HfenceGvma,
+                            _ => HinvalGvma,
+                        }
                     }
                     _ => return None,
+                }
+            }
+            // The hypervisor reads and writes guest memory: 0110wws with the width ww,
+            // s set for a store; for a load rs2 says which.
+            4 if f7 >> 3 == 6 => {
+                let width = (f7 >> 1) & 3;
+                if f7 & 1 == 1 {
+                    if rd != 0 {
+                        return None;
+                    }
+                    i.imm = width as i64;
+                    Hsv
+                } else {
+                    let name = match (width, rs2) {
+                        (0, 0) => "hlv.b",
+                        (0, 1) => "hlv.bu",
+                        (1, 0) => "hlv.h",
+                        (1, 1) => "hlv.hu",
+                        (1, 3) => "hlvx.hu",
+                        (2, 0) => "hlv.w",
+                        (2, 1) => "hlv.wu",
+                        (2, 3) => "hlvx.wu",
+                        (3, 0) => "hlv.d",
+                        _ => return None,
+                    };
+                    i.imm = HLV_NAMES.iter().position(|n| *n == name).unwrap_or(0) as i64;
+                    i.rs2 = 0;
+                    Hlv
                 }
             }
             4 => {
@@ -384,16 +512,26 @@ pub fn decode32(w: u32) -> Option<RvInsn> {
             i.rm = f3 as u8;
             let fmt = f7 & 3;
             i.wide = fmt == 1;
+            // The Zfa instructions exist in half precision too (with Zfh).
+            let zfa = fmt <= 2;
             match (f7 >> 2, fmt) {
-                (0x1e, 0 | 1) if rs2 == 1 && f3 == 0 => {
+                (0x1e, _) if zfa && rs2 == 1 && f3 == 0 => {
+                    i.half = fmt == 2;
                     i.imm = rs1 as i64;
                     i.rs1 = 0;
                     i.rs2 = 0;
                     Fli
                 }
-                (0x05, 0 | 1) if f3 == 2 => Fminm,
-                (0x05, 0 | 1) if f3 == 3 => Fmaxm,
-                (0x08, 0 | 1) if matches!(rs2, 4 | 5) && valid_rm(f3) => {
+                (0x05, _) if zfa && matches!(f3, 2 | 3) => {
+                    i.half = fmt == 2;
+                    if f3 == 2 {
+                        Fminm
+                    } else {
+                        Fmaxm
+                    }
+                }
+                (0x08, _) if zfa && matches!(rs2, 4 | 5) && valid_rm(f3) => {
+                    i.half = fmt == 2;
                     i.rs2 = 0;
                     if rs2 == 4 {
                         Fround
@@ -405,8 +543,22 @@ pub fn decode32(w: u32) -> Option<RvInsn> {
                     i.rs2 = 0;
                     FcvtmodWD
                 }
-                (0x14, 0 | 1) if f3 == 4 => Fleq,
-                (0x14, 0 | 1) if f3 == 5 => Fltq,
+                (0x14, _) if zfa && matches!(f3, 4 | 5) => {
+                    i.half = fmt == 2;
+                    if f3 == 4 {
+                        Fleq
+                    } else {
+                        Fltq
+                    }
+                }
+                (0x08, 2) if rs2 == 8 && valid_rm(f3) => {
+                    i.rs2 = 0;
+                    FcvtBf16S
+                }
+                (0x08, 0) if rs2 == 6 && valid_rm(f3) => {
+                    i.rs2 = 0;
+                    FcvtSBf16
+                }
                 // Half precision: moves and conversions to and from it.
                 (0x1c, 2) if rs2 == 0 && f3 == 0 => {
                     i.rs2 = 0;
@@ -541,9 +693,55 @@ fn f(r: u8) -> &'static str {
     FNAMES[(r & 31) as usize]
 }
 
+/// The registers an instruction reads and writes: (integer registers read, integer
+/// register written, float registers read, float register written), 255 for none.
+pub fn registers(i: &RvInsn, op: XOp) -> ([u8; 3], u8, [u8; 3], u8) {
+    use XOp::*;
+    let n = 255u8;
+    let (rd, rs1, rs2) = (i.rd, i.rs1, i.rs2);
+    match op {
+        AddUw | ShAdd | ShAddUw | Andn | Orn | Xnor | Max | Maxu | Min | Minu | Rol | Ror | Rolw | Rorw
+        | Bclr | Bext | Binv | Bset | CzeroEqz | CzeroNez | MopRr | Clmul | Clmulh | Clmulr | AmoSmall
+        | Ssamoswap => ([rs1, rs2, n], rd, [n; 3], n),
+        // Compare and swap reads what it expects from its destination.
+        Amocas => ([rs1, rs2, rd], rd, [n; 3], n),
+        SlliUw | Rori | Roriw | Bclri | Bexti | Binvi | Bseti | Clz | Ctz | Cpop | Clzw | Ctzw | Cpopw | SextB
+        | SextH | ZextH | OrcB | Rev8 | MopR | Hlv => ([rs1, n, n], rd, [n; 3], n),
+        CboInval | CboClean | CboFlush | CboZero | PrefetchI | PrefetchR | PrefetchW | Sspopchk => {
+            ([rs1, n, n], n, [n; 3], n)
+        }
+        SfenceVma | SinvalVma | HinvalVvma | HinvalGvma | HfenceVvma | HfenceGvma | Hsv => {
+            ([rs1, rs2, n], n, [n; 3], n)
+        }
+        WrsNto | WrsSto | Sret | Mret | Dret | Wfi | SfenceWInval | SfenceInvalIr => ([n; 3], n, [n; 3], n),
+        CMop => match i.imm {
+            1 | 5 => ([i.imm as u8, n, n], n, [n; 3], n),
+            _ => ([n; 3], n, [n; 3], n),
+        },
+        Sspush => ([rs2, n, n], n, [n; 3], n),
+        Ssrdp => ([n; 3], rd, [n; 3], n),
+        Fli => ([n; 3], n, [n; 3], rd),
+        Fminm | Fmaxm => ([n; 3], n, [rs1, rs2, n], rd),
+        Fround | Froundnx | FcvtFromH | FcvtToH | FcvtBf16S | FcvtSBf16 => ([n; 3], n, [rs1, n, n], rd),
+        FcvtmodWD | FmvXH => ([n; 3], rd, [rs1, n, n], n),
+        Fleq | Fltq => ([n; 3], rd, [rs1, rs2, n], n),
+        Flh | FmvHX => ([rs1, n, n], n, [n; 3], rd),
+        Fsh => ([rs1, n, n], n, [rs2, n, n], n),
+    }
+}
+
 pub fn mnemonic(i: &RvInsn, op: XOp) -> String {
     use XOp::*;
-    let fp = |s: &str| format!("{s}.{}", if i.wide { "d" } else { "s" });
+    let fp = |s: &str| format!("{s}.{}", i.fp_suffix());
+    let ordered = |s: String| {
+        let sfx = match i.aux & 3 {
+            0 => "",
+            1 => ".rl",
+            2 => ".aq",
+            _ => ".aqrl",
+        };
+        format!("{s}{sfx}")
+    };
     match op {
         AddUw => "add.uw".into(),
         ShAdd => format!("sh{}add", i.imm),
@@ -621,6 +819,27 @@ pub fn mnemonic(i: &RvInsn, op: XOp) -> String {
         Dret => "dret".into(),
         Wfi => "wfi".into(),
         SfenceVma => "sfence.vma".into(),
+        SinvalVma => "sinval.vma".into(),
+        SfenceWInval => "sfence.w.inval".into(),
+        SfenceInvalIr => "sfence.inval.ir".into(),
+        HinvalVvma => "hinval.vvma".into(),
+        HinvalGvma => "hinval.gvma".into(),
+        HfenceVvma => "hfence.vvma".into(),
+        HfenceGvma => "hfence.gvma".into(),
+        Hlv => HLV_NAMES[(i.imm as usize).min(HLV_NAMES.len() - 1)].into(),
+        Hsv => format!("hsv.{}", WIDTHS[(i.imm & 3) as usize]),
+        Clmul => "clmul".into(),
+        Clmulh => "clmulh".into(),
+        Clmulr => "clmulr".into(),
+        AmoSmall => ordered(format!(
+            "{}.{}",
+            amo_name(i.imm).unwrap_or("amo?"),
+            if i.wide { "h" } else { "b" }
+        )),
+        Amocas => ordered(format!("amocas.{}", WIDTHS[(i.imm as usize).min(4)])),
+        Ssamoswap => ordered(format!("ssamoswap.{}", if i.wide { "d" } else { "w" })),
+        FcvtBf16S => "fcvt.bf16.s".into(),
+        FcvtSBf16 => "fcvt.s.bf16".into(),
     }
 }
 
@@ -637,9 +856,11 @@ pub fn operands(i: &RvInsn, op: XOp, st: Style) -> String {
     let rm = rm_names[(i.rm & 7) as usize];
     match op {
         AddUw | ShAdd | ShAddUw | Andn | Orn | Xnor | Max | Maxu | Min | Minu | Rol | Ror
-        | Rolw | Rorw | Bclr | Bext | Binv | Bset | CzeroEqz | CzeroNez | MopRr => {
+        | Rolw | Rorw | Bclr | Bext | Binv | Bset | CzeroEqz | CzeroNez | MopRr | Clmul
+        | Clmulh | Clmulr => {
             format!("{}, {}, {}", x(i.rd), x(i.rs1), x(i.rs2))
         }
+        AmoSmall | Amocas | Ssamoswap => format!("{}, {}, ({})", x(i.rd), x(i.rs2), x(i.rs1)),
         SlliUw | Rori | Roriw | Bclri | Bexti | Binvi | Bseti => {
             format!("{}, {}, {}", x(i.rd), x(i.rs1), num(i.imm))
         }
@@ -648,8 +869,12 @@ pub fn operands(i: &RvInsn, op: XOp, st: Style) -> String {
         }
         CboInval | CboClean | CboFlush | CboZero => format!("({})", x(i.rs1)),
         PrefetchI | PrefetchR | PrefetchW => format!("{}({})", num(i.imm), x(i.rs1)),
-        WrsNto | WrsSto | Sret | Mret | Dret | Wfi => String::new(),
-        SfenceVma => format!("{}, {}", x(i.rs1), x(i.rs2)),
+        WrsNto | WrsSto | Sret | Mret | Dret | Wfi | SfenceWInval | SfenceInvalIr => String::new(),
+        SfenceVma | SinvalVma | HinvalVvma | HinvalGvma | HfenceVvma | HfenceGvma => {
+            format!("{}, {}", x(i.rs1), x(i.rs2))
+        }
+        Hlv => format!("{}, ({})", x(i.rd), x(i.rs1)),
+        Hsv => format!("{}, ({})", x(i.rs2), x(i.rs1)),
         CMop => match i.imm {
             1 | 5 => x(i.imm as u8).to_string(),
             _ => String::new(),
@@ -668,7 +893,7 @@ pub fn operands(i: &RvInsn, op: XOp, st: Style) -> String {
         FmvHX => format!("{}, {}", f(i.rd), x(i.rs1)),
         // Widening is exact: the rounding mode is written only when it is not the
         // default.
-        FcvtFromH if i.rm == 0 => format!("{}, {}", f(i.rd), f(i.rs1)),
-        FcvtFromH | FcvtToH => format!("{}, {}, {rm}", f(i.rd), f(i.rs1)),
+        FcvtFromH | FcvtSBf16 if i.rm == 0 => format!("{}, {}", f(i.rd), f(i.rs1)),
+        FcvtFromH | FcvtToH | FcvtBf16S | FcvtSBf16 => format!("{}, {}, {rm}", f(i.rd), f(i.rs1)),
     }
 }

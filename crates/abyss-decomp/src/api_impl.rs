@@ -75,7 +75,7 @@ fn build_hints(
         let v = f.res_ro(v);
         if matches!(
             f.op(v),
-            Op::Const(_) | Op::Addr(_) | Op::StackAddr(_) | Op::Undef | Op::Nop
+            Op::Const(_) | Op::Addr(_) | Op::StackAddr(_) | Op::VStackAddr(..) | Op::Undef | Op::Nop
         ) {
             continue;
         }
@@ -100,15 +100,12 @@ fn build_hints(
             let hit = a
                 .dbg
                 .as_ref()
-                .and_then(|d| d.stack_var_at(slot.off, Some(at)).map(|x| (d, x)));
+                .and_then(|d| d.place_var_at(slot.off, slot.vk, Some(at)).map(|x| (d, x)));
             match hit {
                 Some((d, (var, delta))) => {
                     // A `long double` takes sixteen bytes, ten of which are the value.
                     let size = if slot.ty == Ty::F80 { 16 } else { slot.size as u64 };
-                    let whole = d
-                        .stack
-                        .iter()
-                        .any(|s| s.var == var && s.off == slot.off && s.size == size);
+                    let whole = d.is_whole(var, slot.off, slot.vk, size, slot.ty == Ty::VScal);
                     if delta == 0 && whole {
                         hint[v as usize] = canon(var) as u32;
                     } else {

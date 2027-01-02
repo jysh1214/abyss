@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Encodings of the RISC-V vector extension for the decoder test (see build.sh rvv).
+"""Encodings of the RISC-V vector extension and of vector cryptography for the decoder
+test (see build.sh rvv).
 
   rvv.py words   every encoding worth looking at, as assembler `.insn` lines
   rvv.py pick    stdin: "word<TAB>text" as llvm-objdump printed them; stdout: the
@@ -17,6 +18,17 @@ def words():
         for f6 in range(64):
             for vm in range(2):
                 base = (f6 << 26) | (vm << 25) | (f3 << 12) | 0x57
+                for s1 in range(32):
+                    out.add(base | (9 << 20) | (s1 << 15) | (8 << 7))
+                for vs2 in range(32):
+                    out.add(base | (vs2 << 20) | (10 << 15) | (8 << 7))
+                for vd, vs2, s1 in ((0, 0, 0), (31, 0, 0), (0, 8, 9), (1, 2, 3), (31, 30, 29), (8, 8, 8), (0, 0, 1), (4, 0, 0)):
+                    out.add(base | (vs2 << 20) | (s1 << 15) | (vd << 7))
+    # Vector cryptography (OP-VE): laid out like the arithmetic.
+    for f3 in range(8):
+        for f6 in range(64):
+            for vm in range(2):
+                base = (f6 << 26) | (vm << 25) | (f3 << 12) | 0x77
                 for s1 in range(32):
                     out.add(base | (9 << 20) | (s1 << 15) | (8 << 7))
                 for vs2 in range(32):

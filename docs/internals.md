@@ -327,16 +327,64 @@ of the IR, so data flow stays exact even where the operation is only a name.
   others; reading a group collects its registers, and after SSA construction that
   collection is replaced by the one value wherever the registers still hold its parts
   (through phis too). What is left is the code that really mixes group sizes.
+- **RISC-V vectors are arguments and results** (`rvvty.rs`, `calls.rs`). With a
+  prototype the registers follow from the declared types by the rule of the calling
+  convention (the lowest free registers of `v8` to `v23` that start at a multiple of
+  the group size; the first mask in `v0`). Without one every such register is a
+  candidate at a call, and the arguments are those the callee reads before it writes
+  them (`peek.rs`); a call after which `v8` or `v0` is read returns a vector, and what
+  else looked at its value looked at nothing. The symbol table says which functions
+  take or return vectors at all (`Context::vector_call_at`, from
+  `STO_RISCV_VARIANT_CC`); where it says nothing the code decides.
+- **The two RISC-V rounding modes are locations.** `vxrm` is written before it is
+  used and not kept across calls, like `vl`: every fixed-point operation takes its
+  value as an operand, and the writes are not statements. `frm` outlives the function,
+  so its writes stay statements; in a function that writes it, what rounds by it takes
+  the value too, and a pass after simplification keeps that operand where it is a
+  known mode and drops it elsewhere (`lift_rv::resolve_rounding`).
+- **A place in a RISC-V frame is an offset plus a multiple of `vlenb`** (`opt::Lin`,
+  `stack::promote_vectors`). Reading `vlenb` is a value that is the same everywhere,
+  so the stack pointer of a frame with vectors in it stays a known place: the
+  simplifier keeps it as one leaf (`Op::VStackAddr`) however many steps the code
+  takes to get there (a function that saves fifteen vector registers for its caller
+  moves the stack pointer fifteen times). A vector stored at such a place whole and
+  loaded again becomes a location like a scalar slot, so registers saved and restored
+  disappear like the scalar ones, and so do vectors kept across a call. Two places
+  are told apart for every length a vector register can have. That runs after the
+  scalar slots are values, because unoptimized code keeps the addresses of its
+  vectors in those. Everything that knows frame offsets knows such places: debug
+  variables (`Place::FrameOffsetScaled`, from `DW_OP_bregx vlenb`; and a plain
+  `DW_OP_fbreg` when the frame base is a stack pointer that is some lengths down,
+  which is how clang places the scalar locals of such a frame), the arguments a call
+  passes in memory, the names of what stays memory (`lift::place_name`). An address
+  that goes elsewhere keeps what it could reach in memory, as for plain slots, with
+  one difference: a place that is stored to as whole registers is an object of its
+  own, so a local array below the saved vectors does not keep those in memory. A
+  scalar loaded from where a vector was saved is the vector's first element (what
+  clang makes of `vmv.x.s` on a saved vector), where the vector is known to have
+  elements that wide. And the size of that part of the frame, which the epilogue
+  leaves in the integer return register, is not a result (`calls::analyze_rets`).
+- **RISC-V vector values have types** (`rvvty::infer_types`): the instruction that
+  makes a value gives it element width and group size from the type setting in force,
+  the instructions that take it say the same of their operands, and what neither
+  settles (a parameter, a value joined from several) takes what its uses agree on.
+  Whether elements are unsigned or floating-point comes from the instructions that
+  care.
 - **A test that only sets flags is two named conditions**, one for ZF and one for CF
   (`ptest_zf(a, b)`), from which the branch behind it picks.
 
-The RISC-V decoder is checked against `llvm-objdump` with the RVA23 extensions switched
-on, word by word: every 16-bit instruction, and every encoding of the 32-bit opcodes
-that selects a different instruction or operand layout (`tests/fixtures/build.sh rvx`,
-608,073 words, and `build.sh rvv` for the vector extension, 125,308 words; about
-4,000 of them are checked in). What the scalar extensions compute is checked by the
-differential test on `tests/fixtures/rva23.c`, which has a function for each kind of
-instruction.
+The RISC-V decoder is checked against `llvm-objdump` with everything the RVA23
+profiles name switched on (what a program must have, what it may have, what a kernel
+must have), word by word: every 16-bit instruction, and every encoding of the 32-bit
+opcodes that selects a different instruction or operand layout
+(`tests/fixtures/build.sh rvx`, 608,073 words, and `build.sh rvv` for the vector
+extension and vector cryptography, 198,012 words; about 5,300 of them are checked in).
+What the scalar extensions compute is checked by the differential tests on
+`tests/fixtures/rva23.c` and, for the optional ones, `rva23opt.c`: each has a function
+for each kind of instruction, half precision and the atomics included. How vectors
+are passed, kept in the frame, rounded and typed is checked on hand-assembled
+functions (`tests/rva23.rs`) and, with real debug information, by `tests/e2e.sh` on
+`tests/rvv/rvv.c`.
 
 Before that, the control-flow graph ends a block at a call to a function that cannot
 return. Imported ones are known by name; for a function in the same file,

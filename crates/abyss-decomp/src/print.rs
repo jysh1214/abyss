@@ -9,7 +9,7 @@ use crate::ast::*;
 use crate::calls::RetInfo;
 use crate::dbg::DbgVars;
 use crate::ir::*;
-use crate::lift::{abi, loc_name, slot_name};
+use crate::lift::{abi, loc_name, place_name, slot_name_of};
 use crate::outssa::{Lowered, NO_HINT};
 use crate::types::*;
 use crate::{Arch, Context, LineMap, Options};
@@ -64,6 +64,8 @@ struct VarOut {
     name: String,
     ty: Ty,
     dty: Option<TypeId>,
+    /// RISC-V: the vector type of the variable's values, where they have one.
+    vty: Option<crate::rvvty::RvvTy>,
     signed: bool,
     kind: VarKind,
     used: bool,
@@ -130,7 +132,11 @@ fn mty(bits: u32, signed: bool) -> &'static str {
 /// `1.5`, `-2.0f`, `1e-5`: a number, not a name like `NAN`.
 fn is_float_literal(s: &str) -> bool {
     let t = s.strip_prefix('-').unwrap_or(s);
-    let t = t.strip_suffix('f').unwrap_or(t);
+    let t = t
+        .strip_suffix("bf16")
+        .or_else(|| t.strip_suffix("f16"))
+        .or_else(|| t.strip_suffix('f'))
+        .unwrap_or(t);
     t.starts_with(|c: char| c.is_ascii_digit())
         && t.contains(['.', 'e'])
         && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '-' | '+'))
@@ -138,6 +144,8 @@ fn is_float_literal(s: &str) -> bool {
 
 fn ty_name(ty: Ty, signed: bool) -> &'static str {
     match ty {
+        Ty::F16 => "_Float16",
+        Ty::BF16 => "__bf16",
         Ty::F32 => "float",
         Ty::F64 => "double",
         Ty::F80 => "long double",
@@ -163,6 +171,8 @@ struct StackObj {
 struct ELin<'e> {
     c: i64,
     stack: Option<i64>,
+    /// RISC-V: the lengths of a vector register on top of the stack offset.
+    vk: i64,
     addr: bool,
     terms: Vec<(&'e Expr, i64)>,
 }
@@ -188,6 +198,10 @@ fn elin<'e>(e: &'e Expr, k: i64, l: &mut ELin<'e>, depth: u32) {
             }
         }
         Op::StackAddr(o) if k == 1 && l.stack.is_none() => l.stack = Some(o),
+        Op::VStackAddr(o, n) if k == 1 && l.stack.is_none() => {
+            l.stack = Some(o as i64);
+            l.vk = n as i64;
+        }
         Op::Add if e.args.len() == 2 => {
             elin(&e.args[0], k, l, depth + 1);
             elin(&e.args[1], k, l, depth + 1);
@@ -213,7 +227,9 @@ struct Pr<'a> {
     vars: Vec<VarOut>,
     lines: Vec<(String, Vec<u64>)>,
     indent: usize,
-    objs: BTreeMap<i64, StackObj>,
+    /// Objects in the frame that stay memory, by place: the offset from the entry
+    /// stack pointer and (RISC-V) the lengths of a vector register on top.
+    objs: BTreeMap<(i64, i64), StackObj>,
     used_dbg_stack: Vec<usize>,
     inline_decl: HashSet<u32>,
     declared: HashSet<u32>,
@@ -236,6 +252,11 @@ impl<'a> Pr<'a> {
         let low = self.i.low;
         let abi = abi(self.i.arch);
         let nparams = self.i.info.map(|x| x.params.len()).unwrap_or(0);
+        // RISC-V without a prototype: what a register that vector arguments arrive in
+        // held on entry is a parameter, unless the function is known to take none.
+        let vparams = self.i.arch == Arch::Riscv64
+            && self.i.info.is_none()
+            && self.i.ctx.vector_call_at(self.i.func_addr) != Some(false);
         for (id, members) in low.var_members.iter().enumerate() {
             let ty = low.var_ty[id];
             let mut v = VarOut {
@@ -244,6 +265,7 @@ impl<'a> Pr<'a> {
                 dty: None,
                 signed: true,
                 kind: VarKind::Local,
+                vty: None,
                 used: false,
                 assigned: false,
                 reads: 0,
@@ -259,6 +281,15 @@ impl<'a> Pr<'a> {
                     Op::Init(l) => init = Some(l),
                     Op::Clobber(l) => clob = Some(l),
                     _ => {}
+                }
+            }
+            // A RISC-V vector: the type its values have, where they agree.
+            if ty == Ty::VScal {
+                let mut tys = members.iter().filter_map(|m| f.vec_ty.get(m));
+                if let Some(first) = tys.next() {
+                    if tys.all(|t| t == first) {
+                        v.vty = Some(*first);
+                    }
                 }
             }
             let hint = low.var_hint[id];
@@ -306,9 +337,19 @@ impl<'a> Pr<'a> {
                             .unwrap_or(0);
                         v.name = format!("farg{k}");
                         v.kind = VarKind::Param(nparams + 16 + k);
+                    } else if vparams && crate::lift_rvv::is_arg_loc(l) {
+                        // The first mask argument has a register of its own.
+                        let r = (l - LOC_XREG) as usize;
+                        if r == 0 {
+                            v.name = "vmask".to_string();
+                            v.kind = VarKind::Param(nparams + 32);
+                        } else {
+                            v.name = format!("varg{}", r - 8);
+                            v.kind = VarKind::Param(nparams + 33 + (r - 8));
+                        }
                     } else if l >= LOC_SLOT {
                         let off = f.slot_of(l).map(|s| s.off).unwrap_or(0);
-                        v.name = slot_name(off);
+                        v.name = f.slot_of(l).map(slot_name_of).unwrap_or_default();
                         if off >= abi.cfa_off {
                             v.kind = VarKind::Param(nparams + 64 + (off as usize) / 8);
                         }
@@ -322,7 +363,7 @@ impl<'a> Pr<'a> {
                 } else if hint != NO_HINT && hint >= HINT_SLOT {
                     let si = (hint - HINT_SLOT) as usize;
                     if let Some(s) = f.slots.get(si) {
-                        v.name = slot_name(s.off);
+                        v.name = slot_name_of(s);
                     }
                 }
             }
@@ -336,6 +377,8 @@ impl<'a> Pr<'a> {
                         v.signed = sg;
                         v.dty = None;
                     }
+                    // A RISC-V vector type is as long as the machine's registers.
+                    None if ty == Ty::VScal && crate::rvvty::rvv_type(self.types(), t).is_some() => {}
                     None => {
                         if sz != Some(ty.bytes()) {
                             v.dty = None;
@@ -500,22 +543,24 @@ impl<'a> Pr<'a> {
         if let Some(o) = l.stack {
             let off = o.wrapping_add(l.c);
             let is_arr = l.terms.len() == 1 && l.terms[0].1 == ty.bytes() as i64;
-            self.touch_obj(off, ty, is_arr);
+            self.touch_obj(off, l.vk, ty, is_arr);
         }
         self.scan_expr_inner(a, votes, first, order, true);
     }
 
-    fn touch_obj(&mut self, off: i64, ty: Ty, array: bool) {
+    /// An object in the frame is mentioned: at `off` from the entry stack pointer and
+    /// (RISC-V) `vk` lengths of a vector register on top.
+    fn touch_obj(&mut self, off: i64, vk: i64, ty: Ty, array: bool) {
         if let Some(d) = self.i.dbg {
-            if let Some((var, _)) = d.stack_var_at(off, None) {
+            if let Some((var, _)) = d.place_var_at(off, vk, None) {
                 if !self.used_dbg_stack.contains(&var) {
                     self.used_dbg_stack.push(var);
                 }
                 return;
             }
         }
-        let e = self.objs.entry(off).or_insert_with(|| StackObj {
-            name: slot_name(off),
+        let e = self.objs.entry((off, vk)).or_insert_with(|| StackObj {
+            name: place_name(off, vk),
             elem: ty,
             array: false,
             used: true,
@@ -553,7 +598,17 @@ impl<'a> Pr<'a> {
                 self.mention(v, first, order);
                 self.vars[v as usize].reads = self.vars[v as usize].reads.saturating_sub(1);
             }
-            Op::StackAddr(o) if !in_addr => self.touch_obj(o, Ty::Void, false),
+            Op::StackAddr(o) if !in_addr => self.touch_obj(o, 0, Ty::Void, false),
+            Op::VStackAddr(o, k) if !in_addr => self.touch_obj(o as i64, k as i64, Ty::Void, false),
+            // What whole vector registers are stored to and loaded from is a vector.
+            Op::IntrinSE(n) => {
+                let at = crate::stack::whole_register_address(&self.i.f.strs[n as usize]);
+                match at.and_then(|k| e.args.get(k)).map(|a| a.op) {
+                    Some(Op::StackAddr(o)) => self.touch_obj(o, 0, Ty::VScal, false),
+                    Some(Op::VStackAddr(o, k)) => self.touch_obj(o as i64, k as i64, Ty::VScal, false),
+                    _ => {}
+                }
+            }
             Op::Load if e.args.len() == 1 => {
                 self.scan_addr(&e.args[0], e.ty, votes, first, order);
                 return;
@@ -608,9 +663,10 @@ impl<'a> Pr<'a> {
     }
 
     fn var_decl(&self, v: &VarOut) -> String {
-        match v.dty {
-            Some(t) => self.declare(t, &v.name),
-            None => format!("{} {}", ty_name(v.ty, v.signed), v.name),
+        match (v.dty, v.vty) {
+            (Some(t), _) => self.declare(t, &v.name),
+            (None, Some(t)) => format!("{} {}", t.name(), v.name),
+            (None, None) => format!("{} {}", ty_name(v.ty, v.signed), v.name),
         }
     }
 
@@ -730,10 +786,11 @@ impl<'a> Pr<'a> {
     }
 
     fn float_lit(&self, bits: u64, ty: Ty) -> String {
-        let (v, sfx) = if ty == Ty::F32 {
-            (f32::from_bits(bits as u32) as f64, "f")
-        } else {
-            (f64::from_bits(bits), "")
+        let (v, sfx) = match ty {
+            Ty::F16 => (crate::half::to_f64(bits as u16), "f16"),
+            Ty::BF16 => (crate::half::bf16_to_f64(bits as u16), "bf16"),
+            Ty::F32 => (f32::from_bits(bits as u32) as f64, "f"),
+            _ => (f64::from_bits(bits), ""),
         };
         if v.is_nan() {
             return "NAN".into();
@@ -837,9 +894,10 @@ impl<'a> Pr<'a> {
         P::new(format!("(void *){a:#x}"), 15, 64, false)
     }
 
-    fn stack_value(&mut self, off: i64) -> P {
+    /// The address of a place in the frame, as a value.
+    fn stack_value(&mut self, off: i64, vk: i64) -> P {
         if let Some(d) = self.i.dbg {
-            if let Some((var, delta)) = d.stack_var_at(off, None) {
+            if let Some((var, delta)) = d.place_var_at(off, vk, None) {
                 let v = &d.vars[var];
                 let is_array =
                     v.ty.map(|t| {
@@ -905,7 +963,7 @@ impl<'a> Pr<'a> {
                 return P::new(format!("(char *)&{} + {}", v.name, delta), 12, 64, false);
             }
         }
-        match self.objs.get(&off) {
+        match self.objs.get(&(off, vk)) {
             Some(o) => {
                 if o.array {
                     P::new(o.name.clone(), 16, 64, false)
@@ -913,7 +971,7 @@ impl<'a> Pr<'a> {
                     P::new(format!("&{}", o.name), 15, 64, false)
                 }
             }
-            None => P::new(format!("&{}", slot_name(off)), 15, 64, false),
+            None => P::new(format!("&{}", place_name(off, vk)), 15, 64, false),
         }
     }
 
@@ -960,7 +1018,7 @@ impl<'a> Pr<'a> {
         if let Some(o) = l.stack {
             let off = o.wrapping_add(l.c);
             if let Some(d) = self.i.dbg {
-                if let Some((var, delta)) = d.stack_var_at(off, None) {
+                if let Some((var, delta)) = d.place_var_at(off, l.vk, None) {
                     let v = &d.vars[var];
                     if let Some(t) = v.ty {
                         let mut ts = tstr(&terms);
@@ -982,9 +1040,9 @@ impl<'a> Pr<'a> {
                     return done(format!("*({} *)({a})", ty_name(ty, true)), 15, None, self);
                 }
             }
-            let (name, elem, array) = match self.objs.get(&off) {
+            let (name, elem, array) = match self.objs.get(&(off, l.vk)) {
                 Some(o) => (o.name.clone(), o.elem, o.array),
-                None => (slot_name(off), ty, false),
+                None => (place_name(off, l.vk), ty, false),
             };
             if terms.is_empty() {
                 if elem == ty {
@@ -1142,7 +1200,7 @@ impl<'a> Pr<'a> {
         let mut l = ELin::default();
         elin(e, 1, &mut l, 0);
         if let Some(o) = l.stack {
-            let base = self.stack_value(o.wrapping_add(if l.terms.is_empty() { l.c } else { 0 }));
+            let base = self.stack_value(o.wrapping_add(if l.terms.is_empty() { l.c } else { 0 }), l.vk);
             if l.terms.is_empty() {
                 return Some(base);
             }
@@ -1506,7 +1564,8 @@ impl<'a> Pr<'a> {
                 }
             }
             Op::Addr(a) => self.addr_value(a),
-            Op::StackAddr(o) => self.stack_value(o),
+            Op::StackAddr(o) => self.stack_value(o, 0),
+            Op::VStackAddr(o, k) => self.stack_value(o as i64, k as i64),
             Op::Undef => P::new("__undef".into(), 16, w.max(32), true),
             Op::Add | Op::Sub if e.ty == Ty::I64 && e.args.len() == 2 => {
                 if let Some(p) = self.addr_expr(e) {
@@ -1751,9 +1810,11 @@ impl<'a> Pr<'a> {
             Op::FAbs | Op::FSqrt => {
                 let a = self.ex(&e.args[0]);
                 let name = match (e.op, e.ty) {
+                    (Op::FAbs, Ty::F16) => "fabsf16",
                     (Op::FAbs, Ty::F32) => "fabsf",
                     (Op::FAbs, Ty::F80) => "fabsl",
                     (Op::FAbs, _) => "fabs",
+                    (_, Ty::F16) => "sqrtf16",
                     (_, Ty::F32) => "sqrtf",
                     (_, Ty::F80) => "sqrtl",
                     _ => "sqrt",
@@ -1821,10 +1882,16 @@ impl<'a> Pr<'a> {
             }
             Op::Bitcast => {
                 let a = self.ex(&e.args[0]);
-                let name = match e.ty {
-                    Ty::F64 => "__bits_to_double",
-                    Ty::F32 => "__bits_to_float",
-                    Ty::I64 => "__double_to_bits",
+                let name = match (e.args[0].ty, e.ty) {
+                    (_, Ty::F64) => "__bits_to_double",
+                    (_, Ty::F32) => "__bits_to_float",
+                    (Ty::BF16, Ty::F16) => "__bf16_as_half",
+                    (_, Ty::F16) => "__bits_to_half",
+                    (Ty::F16, Ty::BF16) => "__half_as_bf16",
+                    (_, Ty::BF16) => "__bits_to_bf16",
+                    (_, Ty::I64) => "__double_to_bits",
+                    (Ty::BF16, _) => "__bf16_to_bits",
+                    (Ty::F16, _) => "__half_to_bits",
                     _ => "__float_to_bits",
                 };
                 P::new(format!("{name}({})", a.s), 16, w, !e.ty.is_int())
@@ -1835,10 +1902,18 @@ impl<'a> Pr<'a> {
             }
             Op::VecTo => {
                 let a = self.ex(&e.args[0]);
+                // RISC-V: the first element of a vector as a float is the float.
+                if let Op::Intrin(n) = e.args[0].op {
+                    if e.ty.is_float() && self.i.f.strs[n as usize] == "vfmv_f_s" {
+                        return P::new(a.s, 16, w, true);
+                    }
+                }
                 let grows = e.args[0].ty.bits() < w;
                 let name = match e.ty {
                     Ty::F64 => "__f64",
                     Ty::F32 => "__f32",
+                    Ty::F16 => "__f16",
+                    Ty::BF16 => "__bf16",
                     Ty::I64 => "__i64",
                     Ty::I16 => "__i16",
                     // Part of a wider register, or a narrower one with the rest clear.
@@ -1875,7 +1950,23 @@ impl<'a> Pr<'a> {
             }
             Op::Intrin(n) | Op::IntrinSE(n) => {
                 let name = self.i.f.strs.get(n as usize).cloned().unwrap_or_default();
-                let parts: Vec<String> = e.args.iter().map(|a| self.top(a).paren(3)).collect();
+                let mut parts: Vec<String> = e.args.iter().map(|a| self.top(a).paren(3)).collect();
+                // A RISC-V vector operation that rounds has the mode in front of the
+                // vector length: by name where it is a known one.
+                if self.i.arch == Arch::Riscv64 && e.args.len() >= 2 {
+                    let at = e.args.len() - 2;
+                    let names: &[&str] = match crate::rvv::rounding(&name) {
+                        Some(crate::rvv::Rounding::Fixed) if self.i.f.vec_unrounded.contains(&e.src) => &[],
+                        Some(crate::rvv::Rounding::Fixed) => &crate::rvv::VXRM_NAMES,
+                        Some(crate::rvv::Rounding::Float) if crate::lift_rvv::takes_frm(&name) => {
+                            &crate::rvv::FRM_NAMES
+                        }
+                        _ => &[],
+                    };
+                    if let Some(mode) = e.args[at].as_const().and_then(|k| names.get(k as usize)) {
+                        parts[at] = mode.to_string();
+                    }
+                }
                 P::new(format!("{name}({})", parts.join(", ")), 16, w.max(32), true)
             }
             _ => P::new(
@@ -2350,9 +2441,10 @@ pub(crate) fn print(i: &PrintInput) -> Printed {
     };
     let ret_s = match i.info.and_then(|x| x.ret) {
         Some(t) => types.name_of(t),
-        None => match i.ret.ty {
-            None => "void".to_string(),
-            Some(t) => ty_name(t, true).to_string(),
+        None => match (i.ret.ty, i.ret.vty) {
+            (None, _) => "void".to_string(),
+            (Some(Ty::VScal), Some(t)) => t.name(),
+            (Some(t), _) => ty_name(t, true).to_string(),
         },
     };
     let mut params: Vec<String> = Vec::new();
@@ -2425,8 +2517,8 @@ pub(crate) fn print(i: &PrintInput) -> Printed {
             });
         }
     }
-    for (off, o) in pr.objs.iter() {
-        if !o.used || *off >= abi.cfa_off {
+    for ((off, vk), o) in pr.objs.iter() {
+        if !o.used || (*vk == 0 && *off >= abi.cfa_off) {
             continue;
         }
         let elem = if o.elem == Ty::Void { Ty::I64 } else { o.elem };

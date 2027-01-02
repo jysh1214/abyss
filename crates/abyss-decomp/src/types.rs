@@ -131,7 +131,7 @@ impl TypeTable {
 ///
 /// Register numbers are DWARF numbers. x86-64: 0 rax, 1 rdx, 2 rcx, 3 rbx, 4 rsi, 5 rdi,
 /// 6 rbp, 7 rsp, 8..=15 r8..r15, 17..=32 xmm0..xmm15. RISC-V: 0..=31 x0..x31,
-/// 32..=63 f0..f31.
+/// 32..=63 f0..f31, 96..=127 v0..v31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     /// The value is in a register (`DW_OP_regN`).
@@ -145,6 +145,10 @@ pub enum Place {
     CfaOffset(i64),
     /// Static storage at a fixed address.
     Addr(u64),
+    /// RISC-V: in memory at `frame_base + offset + n × vlenb`, where `vlenb` is the
+    /// length of a vector register in bytes: the part of a frame that holds vectors is
+    /// laid out in those (`DW_OP_fbreg`, then arithmetic on `DW_OP_bregx vlenb`).
+    FrameOffsetScaled(i64, i64),
     /// Location expression this model cannot express.
     Unknown,
 }
