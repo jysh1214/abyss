@@ -75,10 +75,38 @@ UI's pane arrangement is in `~/.config/abyss/tui.json`.
 |---|---|---|
 | all | `-g -fno-omit-frame-pointer -fstack-size-section`, the plugin | `--build-id` |
 | `plain` | optimization record; static analyzer as a second pass | |
-| `asan` | `-fsanitize=address,undefined -fno-optimize-sibling-calls` | `-fsanitize=address,undefined` |
+| `asan` | `-fsanitize=address,undefined,local-bounds,nullability,vptr` and the names `--check` adds, `-fno-sanitize-trap=local-bounds -fsanitize-recover=local-bounds`, `-fno-optimize-sibling-calls` | the same `-fsanitize=`; `-fsanitize-link-c++-runtime` where the C driver links C++ objects |
 | `tsan` | `-fsanitize=thread` | `-fsanitize=thread` |
 | `lto` | `-flto` | `-flto -fuse-ld=lld -static`, the pass plugin in lld |
 | `...@riscv64` on another host | `--target=riscv64-unknown-linux-gnu --sysroot --gcc-toolchain` | the same |
+
+The asan variant's list is made for each compiler invocation (`asan_sanitizers` in
+`crates/abyss-cli/src/build.rs`), because one of its checks does not fit everywhere:
+
+- **`vptr` is left out of a compile with `-fno-rtti`**, where clang refuses it, and of
+  one with `-fPIC`. Code with the check refers to a part of the sanitizer runtime that
+  clang links only into a program linked as C++. A shared library can be loaded by a
+  program that is not, and that program would not link. `--check vptr` puts it into
+  such code all the same.
+- **A link through the C driver that names the C++ library** (`cc main.o part.o
+  -lstdc++`) gets `-fsanitize-link-c++-runtime`, for the C++ objects in it. A plain C
+  program must not get it: that part of the runtime needs the C++ library.
+- **A check the project's own `-fno-sanitize=` names is left out**, except `address` and
+  `undefined`, which are the variant.
+- **`local-bounds` would end the program with an illegal instruction and no message.**
+  The two flags next to it make it a report after which the program goes on, so that
+  AddressSanitizer can still report what it sees of the same access.
+
+`abyss build` hands the names given to `--check` to the wrapper in `ABYSS_CHECKS` and
+records the flags of the build in `variant.flags`; the next build compares with that, and
+says so when they differ, because a build system does not compile again for a flag it
+cannot see. Two checks are switched on in the run, not in the build (`ASAN_CHECKS` in
+`crates/abyss-gdb/src/run.rs`): the order in which global objects are initialised, and
+pointer pairs, which only code compiled with `pointer-compare` or `pointer-subtract`
+asks about. The reader of the reports drops one kind of leak
+(`is_leak_of_the_runtime`): to print the name of a C++ type the runtime has the C++
+library demangle it, that library allocates with the program's `malloc`, and the runtime
+keeps the result.
 
 ## Repository layout
 
@@ -257,7 +285,9 @@ variants, runs it under GDB, profiles it, opens a debug session, and checks what
 reports. It copies the report directory elsewhere, puts the project out of reach, and
 checks that the copy alone prints exactly what was printed at home. It then does the same for a long-running program: `tests/daemon/srvd.c`, a TCP
 server on a port of 127.0.0.1, is served, stopped and profiled, also while already
-running. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
+running. The programs in `tests/checks/` have one defect for each check the asan variant
+adds to AddressSanitizer and UBSan, and are built twice: as the variant is, and with
+every `--check`. Without `ABYSS_RISCV_TOOLCHAIN` the RISC-V checks are skipped; without `perf`
 the `perf` checks are. `ABYSS=/path/to/abyss` selects the binary under test.
 
 ### Measuring the decompiler

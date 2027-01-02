@@ -35,7 +35,26 @@ first PATH entry point at a compiler wrapper that adds the variant's flags.
 - Everything is compiled with the clang given to `abyss init`, whatever the project
   normally uses.
 - The plain variant also runs the static analyzer on every source, which roughly doubles
-  the build time; --no-analyze skips it.";
+  the build time; --no-analyze skips it.
+- The asan variant is AddressSanitizer and UBSan's `undefined` checks, and also: an
+  access outside an object that lands in the one next to it (local-bounds), null where
+  the code says _Nonnull (nullability), a C++ object used as a type it is not (vptr;
+  not in code built with -fPIC or -fno-rtti), and global objects used before they are
+  initialised.
+- --check adds checks to the asan variant that also report correct code, or that change
+  what the program does. Repeat it, or give a comma-separated list:
+    vptr                       the type check of C++ objects, also in code built with -fPIC
+    pointer-compare            comparing two pointers that point into different objects
+    pointer-subtract           subtracting two pointers that point into different objects
+    float-divide-by-zero       a floating-point division by zero
+    unsigned-integer-overflow  unsigned arithmetic that wraps around
+    implicit-conversion        a conversion nobody wrote that loses bits or changes the sign
+    auto-var-init              locals that are not initialised get a fixed pattern, so a
+                               pointer or an index among them fails instead of working by chance
+  A build system does not see that these flags changed: after adding or dropping a
+  check, `abyss clean -V asan` and build again.
+
+  abyss build -V asan --check pointer-compare,pointer-subtract -- make BUILD={build}";
 
 const RUN_HELP: &str = "A crash, a sanitizer report or a timeout becomes a finding with its stacks and the local
 variables at that moment; see `abyss finding <id>`.
@@ -164,6 +183,9 @@ enum Cmd {
         /// Skip the static analyzer (plain variant only runs it)
         #[arg(long)]
         no_analyze: bool,
+        /// A check to add to the asan variant; the names are listed below
+        #[arg(long = "check", value_name = "NAME")]
+        check: Vec<String>,
         /// The build command; {build} expands to the variant's build directory
         #[arg(last = true, required = true)]
         command: Vec<String>,
@@ -581,8 +603,9 @@ fn dispatch(cli: Cli) -> Result<i32> {
         Cmd::Cc { .. } => unreachable!(),
         Cmd::Init(args) => init(&project, args)?,
         Cmd::Doctor => doctor(&project)?,
-        Cmd::Build { no_analyze, command } => {
-            let opts = build::BuildOptions { variant, revision: cli.rev.clone(), analyze: !no_analyze, command };
+        Cmd::Build { no_analyze, check, command } => {
+            let opts =
+                build::BuildOptions { variant, revision: cli.rev.clone(), analyze: !no_analyze, checks: check, command };
             return build::cmd_build(&project, &opts);
         }
         Cmd::Index { files } => build::cmd_index(&project, &variant, cli.rev.as_deref(), &files)?,
@@ -849,4 +872,16 @@ fn doctor(project: &Project) -> Result<()> {
         println!("{problems} item(s) missing; the features named above are unavailable until they are fixed");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_help_of_build_lists_every_check() {
+        for (name, _) in build::CHECKS {
+            assert!(BUILD_HELP.contains(&format!("\n    {name} ")), "`{name}` is not in the help of `abyss build`");
+        }
+    }
 }

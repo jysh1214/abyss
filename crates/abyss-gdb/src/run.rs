@@ -196,6 +196,15 @@ fn free_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
+/// Checks AddressSanitizer has but leaves off until its runtime is told:
+/// - a global object of another source file used before it is initialised;
+/// - comparing or subtracting two pointers that point into different objects. Only code
+///   compiled with those checks asks (`abyss build --check pointer-compare`), so this
+///   costs other programs nothing. At 1, a null pointer on either side is not reported.
+///
+/// What the caller sets in `ASAN_OPTIONS` comes after these and wins.
+const ASAN_CHECKS: &str = "check_initialization_order=1:detect_invalid_pointer_pairs=1";
+
 /// Environment the sanitizer runtimes need so their reports land in files we can read,
 /// merged with whatever the caller already set for the same variables.
 fn sanitizer_env(req: &RunRequest, log_dir: &Path, symbolizer: Option<&str>, leaks: bool) -> Vec<(String, String)> {
@@ -205,7 +214,7 @@ fn sanitizer_env(req: &RunRequest, log_dir: &Path, symbolizer: Option<&str>, lea
     // exit status, and its buffered output is still written.
     let leak_options = if leaks { "detect_leaks=1:exitcode=0" } else { "detect_leaks=0" };
     let mut wanted: Vec<(String, String)> = vec![
-        ("ASAN_OPTIONS".into(), format!("abort_on_error=1:{leak_options}:log_path={}", log("asan"))),
+        ("ASAN_OPTIONS".into(), format!("abort_on_error=1:{ASAN_CHECKS}:{leak_options}:log_path={}", log("asan"))),
         ("UBSAN_OPTIONS".into(), format!("print_stacktrace=1:report_error_type=1:log_path={}", log("ubsan"))),
         ("TSAN_OPTIONS".into(), format!("log_path={}", log("tsan"))),
     ];

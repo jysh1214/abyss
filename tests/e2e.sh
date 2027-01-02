@@ -29,10 +29,12 @@ profile=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rva23.XXXXXX")
 leaky=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-leak.XXXXXX")
 # Vector code written with intrinsics, for the RVA23 profile.
 vectors=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-rvv.XXXXXX")
+# Defects that only the further checks of the asan variant report.
+checking=$(mktemp -d "${TMPDIR:-/tmp}/abyss-e2e-checks.XXXXXX")
 daemon=""
 # On the way out, end whatever still runs from the served project: one check starts a
 # server that puts itself in the background, out of abyss's sight.
-trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors"' EXIT
+trap 'cd /; "$abyss" -C "$work" dbg stop >/dev/null 2>&1; [ -n "$daemon" ] && kill "$daemon" 2>/dev/null; pkill -f "^$served/" 2>/dev/null; rm -rf "$work" "$away" "$served" "$copied" "$profile" "$leaky" "$vectors" "$checking"' EXIT
 cp "$here"/examples/demo/*.c "$here"/examples/demo/*.h "$here"/examples/demo/Makefile "$work"/
 cd "$work" || exit 2
 
@@ -379,6 +381,74 @@ run "leak finding" "$abyss" finding "${leak_id:-0}"; ok; has 'allocated +[0-9]+ 
 run "leak again" "$abyss" run -V asan -- leak;       has 'exited with status 3'
 run "leak once" "$abyss" query "SELECT count(DISTINCT fingerprint) FROM finding WHERE facet = 'leak'"; has '^ *3$'
 run "no leak" "$abyss" run -V asan -- leak clean;    has 'exited with status 0'; has 'done kept'; lacks 'memory-leak'
+
+# ---- the asan variant checks more than AddressSanitizer and UBSan's `undefined` group,
+# and more still when a build asks for it. The C++ object with the type check is linked
+# three ways: into a C++ program, into a C program that names the C++ library, and as a
+# shared library, which gets the check only on request: a C program that loads it has
+# no place for the check's part of the runtime and would not link.
+cp "$here"/tests/checks/* "$checking"/
+cd "$checking" || exit 2
+build_checks='mkdir -p {build} && $CC -O1 checks.c -o {build}/checks &&
+    $CXX -O1 -DWITH_MAIN types.cc -o {build}/types &&
+    $CXX -O1 -c types.cc -o {build}/types.o && $CC -O1 host.c {build}/types.o -lstdc++ -o {build}/mixed &&
+    $CXX -O1 -fPIC -shared types.cc -o {build}/libtypes.so &&
+    $CC -O1 host.c -L{build} -ltypes -Wl,-rpath,{build} -o {build}/loaded &&
+    $CC -O1 -c host.c -o {build}/host.o && $CXX {build}/host.o -L{build} -ltypes -Wl,-rpath,{build} -o {build}/plugged &&
+    $CXX -O1 order.cc late.cc -o {build}/order'
+build_asked='mkdir -p {build} && $CC -O1 checks.c -o {build}/checks &&
+    $CXX -O1 -fPIC -shared types.cc -o {build}/libtypes.so &&
+    $CC -O1 -c host.c -o {build}/host.o && $CXX {build}/host.o -L{build} -ltypes -Wl,-rpath,{build} -o {build}/plugged'
+asked=pointer-compare,pointer-subtract,float-divide-by-zero,unsigned-integer-overflow,implicit-conversion,auto-var-init,vptr
+if [ -n "$riscv" ]; then
+    run "checks init" "$abyss" init --clang "$clang" --riscv-toolchain "$riscv"
+else
+    run "checks init" "$abyss" init --clang "$clang"
+fi
+ok
+# checks VARIANT: what every build of the variant reports, then what a build reports
+# that was asked for the other checks.
+checks() {
+    v=$1
+    run "checks build $v" "$abyss" build -V "$v" --no-analyze -- sh -c "$build_checks"
+    ok; has 'indexed .*checks'; has 'indexed .*loaded'; lacks 'other flags'
+    run "checks status $v" "$abyss" --wide status;  has 'fsanitize=address,undefined,local-bounds,nullability,vptr '
+    run "checks far $v" "$abyss" run -V "$v" -- checks far
+    has 'exited with status 0'; has 'ubsan +local-out-of-bounds +far +checks\.c:[0-9]+'; has 'far done'
+    run "checks nonnull $v" "$abyss" run -V "$v" -- checks nonnull;   has 'ubsan +invalid-null-argument +nonnull'
+    run "checks types $v" "$abyss" run -V "$v" -- types
+    has 'exited with status 0'; has 'ubsan +dynamic-type-mismatch +misuse'; has 'area 12'; lacks 'memory-leak'
+    run "checks C link $v" "$abyss" run -V "$v" -- mixed;             has 'ubsan +dynamic-type-mismatch +misuse'
+    run "checks C loads C++ $v" "$abyss" run -V "$v" -- loaded
+    has 'exited with status 0'; has 'area 12'; lacks 'dynamic-type-mismatch'
+    run "checks library $v" "$abyss" run -V "$v" -- plugged;          has 'area 12'; lacks 'dynamic-type-mismatch'
+    run "checks order $v" "$abyss" run -V "$v" -- order;              has 'asan +initialization-order-fiasco +peek'
+    # Not reported unless asked for.
+    run "checks compare, not asked $v" "$abyss" run -V "$v" -- checks compare
+    has 'exited with status 0'; lacks 'invalid-pointer-pair'
+    run "checks uninit, not asked $v" "$abyss" run -V "$v" -- checks uninit;   has 'exited with status 0'; has 'uninit done'
+
+    run "checks build asked $v" "$abyss" build -V "$v" --no-analyze --check "$asked" -- sh -c "$build_asked"
+    ok; has 'indexed .*checks'; has 'note: abyss adds other flags to this variant'
+    run "checks asked status $v" "$abyss" --wide status
+    has 'nullability,vptr,pointer-compare,pointer-subtract,float-divide-by-zero,unsigned-integer-overflow,implicit-conversion '
+    has 'ftrivial-auto-var-init=pattern'
+    run "checks compare $v" "$abyss" run -V "$v" -- checks compare;   has 'asan +invalid-pointer-pair +compare'
+    run "checks subtract $v" "$abyss" run -V "$v" -- checks subtract; has 'asan +invalid-pointer-pair +subtract'
+    run "checks fdiv $v" "$abyss" run -V "$v" -- checks fdiv;         has 'ubsan +float-divide-by-zero +fdiv'
+    run "checks wrap $v" "$abyss" run -V "$v" -- checks wrap;         has 'ubsan +unsigned-integer-overflow +wrap'
+    run "checks narrow $v" "$abyss" run -V "$v" -- checks narrow;     has 'ubsan +implicit-signed-integer-truncation +narrow'
+    run "checks uninit $v" "$abyss" run -V "$v" -- checks uninit;     has 'killed by SIGSEGV'; has 'crash +SIGSEGV +uninit'
+    run "checks library asked $v" "$abyss" run -V "$v" -- plugged;    has 'ubsan +dynamic-type-mismatch +misuse'
+    # Still there, with what was asked for.
+    run "checks far asked $v" "$abyss" run -V "$v" -- checks far;     has 'ubsan +local-out-of-bounds +far'
+}
+checks asan
+run "checks other variant" "$abyss" build --check vptr -- true;              has 'adds checks to the asan variant'
+run "checks unknown" "$abyss" build -V asan --check memory -- true;          has 'unknown check .memory.'; has 'auto-var-init'
+if [ -n "$riscv" ] && "$abyss" doctor | grep -Eq 'ok +sanitizer runtime \(riscv64\)'; then
+    checks asan@riscv64
+fi
 
 # ---- riscv64 built for the RVA23 profile: the vector extension, bit manipulation and
 # the other extensions it adds to RV64GC, from the build to the profile

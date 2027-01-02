@@ -34,15 +34,153 @@ fn absolute(path: &str) -> String {
     abyss_elf::normalize_path(&cwd, path)
 }
 
-/// Flags abyss adds to every compile of a variant (shown in `abyss status`).
-pub fn variant_compile_flags(spec: &VariantSpec) -> Vec<String> {
+/// What the asan variant checks without being asked. Beyond AddressSanitizer and the
+/// checks `undefined` stands for:
+///
+/// - `local-bounds`: an access outside an object whose size the compiler knows. It also
+///   sees the access that lands in a neighbouring object, past the guard AddressSanitizer
+///   puts around each one.
+/// - `nullability`: a null pointer where the code says `_Nonnull`.
+/// - `vptr`: a C++ object used as a type it is not. See [`asan_sanitizers`] for where.
+const ASAN_ALWAYS: [&str; 5] = ["address", "undefined", "local-bounds", "nullability", "vptr"];
+
+/// Checks the asan variant adds only when asked to (`abyss build --check`), with what
+/// each one reports. They are not on by themselves because they also report code that
+/// is correct, or because they change what the program does.
+pub const CHECKS: [(&str, &str); 7] = [
+    ("vptr", "C++ objects used as a type they are not, also in code built for a shared library (-fPIC)"),
+    ("pointer-compare", "comparing two pointers that point into different objects"),
+    ("pointer-subtract", "subtracting two pointers that point into different objects"),
+    ("float-divide-by-zero", "a floating-point division by zero"),
+    ("unsigned-integer-overflow", "unsigned arithmetic that wraps around"),
+    ("implicit-conversion", "a conversion nobody wrote that loses bits or changes the sign"),
+    ("auto-var-init", "fill local variables that are not initialised with a fixed pattern"),
+];
+
+/// The checks of [`CHECKS`] that are names for `-fsanitize=`.
+const ASAN_ON_REQUEST: [&str; 5] =
+    ["pointer-compare", "pointer-subtract", "float-divide-by-zero", "unsigned-integer-overflow", "implicit-conversion"];
+
+/// The names given to `--check`, each of which may be a comma-separated list, in the
+/// order of [`CHECKS`] and without repeats.
+pub fn parse_checks(given: &[String]) -> Result<Vec<String>> {
+    let mut wanted = BTreeSet::new();
+    for name in given.iter().flat_map(|g| g.split(',')).map(str::trim).filter(|n| !n.is_empty()) {
+        if !CHECKS.iter().any(|(known, _)| *known == name) {
+            let known: Vec<&str> = CHECKS.iter().map(|(n, _)| *n).collect();
+            bail!("unknown check `{name}`; the asan variant can add: {}", known.join(", "));
+        }
+        wanted.insert(name);
+    }
+    Ok(CHECKS.iter().map(|(n, _)| *n).filter(|n| wanted.contains(n)).map(str::to_string).collect())
+}
+
+/// The last of `-frtti` and `-fno-rtti` decides; without either, C++ has run-time type
+/// information.
+fn has_rtti(args: &[String]) -> bool {
+    args.iter()
+        .rev()
+        .find_map(|a| match a.as_str() {
+            "-frtti" => Some(true),
+            "-fno-rtti" => Some(false),
+            _ => None,
+        })
+        .unwrap_or(true)
+}
+
+/// True for code that is compiled to go into a shared library.
+fn is_shared_code(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-shared")
+        || args
+            .iter()
+            .rev()
+            .find_map(|a| match a.as_str() {
+                "-fPIC" | "-fpic" => Some(true),
+                "-fPIE" | "-fpie" | "-fno-PIC" | "-fno-pic" | "-fno-PIE" | "-fno-pie" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
+}
+
+/// The names for `-fsanitize=` in the asan variant: all of them without `args` (what
+/// `abyss status` shows), or the ones that fit the compiler invocation `args`.
+///
+/// `vptr` is the one that does not fit everywhere:
+/// - clang refuses it together with `-fno-rtti`;
+/// - code with the check needs a part of the runtime that is linked only into a program
+///   linked as C++. A shared library can be loaded by a program that is not, which
+///   would then not start, so code built for a shared library gets the check only when
+///   it is asked for by name.
+///
+/// A check the project's own flags switch off (`-fno-sanitize=`) stays off, except the
+/// two that make the variant what it is.
+fn asan_sanitizers(checks: &[String], args: Option<&[String]>) -> Vec<String> {
+    let asked = |name: &str| checks.iter().any(|c| c == name);
+    let mut names: Vec<String> = ASAN_ALWAYS.iter().map(|n| n.to_string()).collect();
+    names.extend(ASAN_ON_REQUEST.iter().filter(|n| asked(n)).map(|n| n.to_string()));
+    let Some(args) = args else { return names };
+    if !has_rtti(args) || (is_shared_code(args) && !asked("vptr")) {
+        names.retain(|n| n != "vptr");
+    }
+    let off: BTreeSet<&str> =
+        args.iter().filter_map(|a| a.strip_prefix("-fno-sanitize=")).flat_map(|list| list.split(',')).collect();
+    names.retain(|n| n == "address" || n == "undefined" || !off.contains(n.as_str()));
+    names
+}
+
+/// The asan variant's flags for a compile, or for a link alone, given the names for
+/// `-fsanitize=`.
+fn asan_flags(names: &[String], checks: &[String], compiling: bool) -> Vec<String> {
+    let mut flags = vec![format!("-fsanitize={}", names.join(","))];
+    if !compiling {
+        return flags;
+    }
+    if names.iter().any(|n| n == "local-bounds") {
+        // As clang has it, this check ends the program with an illegal instruction and
+        // says nothing. These two make it a report like the others, after which the
+        // program goes on, so that AddressSanitizer can still say what it sees.
+        flags.push("-fno-sanitize-trap=local-bounds".into());
+        flags.push("-fsanitize-recover=local-bounds".into());
+    }
+    flags.push("-fno-optimize-sibling-calls".into());
+    if checks.iter().any(|c| c == "auto-var-init") {
+        flags.push("-ftrivial-auto-var-init=pattern".into());
+    }
+    flags
+}
+
+/// True when a link names a C++ standard library itself, which a link through the C
+/// driver has to do when C++ objects are part of it.
+fn names_cxx_library(args: &[String]) -> bool {
+    const FILES: [&str; 3] = ["libstdc++", "libc++", "libsupc++"];
+    let is_file = |name: &str| FILES.iter().any(|f| name.starts_with(f));
+    let mut previous = "";
+    for a in args {
+        // `-lNAME`, `-l NAME` and `-l:FILE` name a library; what is not an option is a file.
+        let library = if previous == "-l" { Some(a.as_str()) } else { a.strip_prefix("-l").filter(|n| !n.is_empty()) };
+        previous = a;
+        let found = match library {
+            Some(name) => match name.strip_prefix(':') {
+                Some(file) => is_file(file),
+                None => name.starts_with("stdc++") || name.starts_with("c++") || name == "supc++",
+            },
+            None => !a.starts_with('-') && is_file(a.rsplit('/').next().unwrap_or(a)),
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// Flags abyss adds to a compile of a variant: to every compile without `args` (shown
+/// in `abyss status`), or to the compiler invocation `args`. `checks` are the ones asked
+/// for with `--check`.
+pub fn variant_compile_flags(spec: &VariantSpec, checks: &[String], args: Option<&[String]>) -> Vec<String> {
     let mut flags: Vec<String> = vec!["-g".into(), "-fno-omit-frame-pointer".into(), "-fstack-size-section".into()];
     match spec.kind {
         Kind::Plain => flags.push("-fsave-optimization-record".into()),
-        Kind::Asan => {
-            flags.push("-fsanitize=address,undefined".into());
-            flags.push("-fno-optimize-sibling-calls".into());
-        }
+        Kind::Asan => flags.extend(asan_flags(&asan_sanitizers(checks, args), checks, true)),
         Kind::Tsan => flags.push("-fsanitize=thread".into()),
         Kind::Lto => flags.push("-flto".into()),
         Kind::Cov => {
@@ -102,7 +240,20 @@ pub struct BuildOptions {
     pub variant: String,
     pub revision: Option<String>,
     pub analyze: bool,
+    /// What `--check` was given, as typed.
+    pub checks: Vec<String>,
     pub command: Vec<String>,
+}
+
+/// The flags recorded for the variant when it was last built, in any revision.
+fn flags_of_last_build(project: &Project, variant: &str) -> Option<String> {
+    if !project.db_path().exists() {
+        return None;
+    }
+    let db = project.open_db().ok()?;
+    let last = "SELECT flags FROM variant WHERE name = ?1 ORDER BY id DESC LIMIT 1";
+    let rows = db.query(last, &[abyss_db::text(variant)]).ok()?;
+    rows.rows.first().map(|r| r[0].show()).filter(|f| !f.is_empty())
 }
 
 pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
@@ -110,6 +261,13 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
         bail!("nothing to run; usage: abyss build [-V variant] -- <build command>");
     }
     let spec = VariantSpec::parse(&opts.variant)?;
+    let checks = parse_checks(&opts.checks)?;
+    if !checks.is_empty() && spec.kind != Kind::Asan {
+        bail!(
+            "--check adds checks to the asan variant; this is the {} variant (abyss build -V asan --check ...)",
+            spec.name
+        );
+    }
     let config = project.config();
     let tc = toolchain::resolve(project)?;
     let plugins = toolchain::ensure_plugins(&tc)?;
@@ -145,6 +303,10 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
     let build_dir_text = build_dir.to_string_lossy().to_string();
     let command: Vec<String> = opts.command.iter().map(|a| a.replace("{build}", &build_dir_text)).collect();
     let analyze = opts.analyze && spec.kind == Kind::Plain;
+    // A build system rebuilds what changed in the sources. It does not see that the
+    // flags behind the compiler wrapper are no longer the ones of the last build.
+    let flags = variant_compile_flags(&spec, &checks, None).join(" ");
+    let other_flags = flags_of_last_build(project, &spec.name).is_some_and(|last| last != flags);
 
     let status = Command::new(&command[0])
         .args(&command[1..])
@@ -161,6 +323,7 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
         .env("ABYSS_PLUGIN", &plugins.plugin)
         .env("ABYSS_PASS_PLUGIN", &plugins.pass)
         .env("ABYSS_ANALYZE", if analyze { "1" } else { "0" })
+        .env("ABYSS_CHECKS", checks.join(","))
         .env("ABYSS_RISCV_SYSROOT", config.riscv_sysroot.clone().unwrap_or_default())
         .env("ABYSS_RISCV_GCC", config.riscv_gcc_toolchain.clone().unwrap_or_default())
         .status()
@@ -178,8 +341,16 @@ pub fn cmd_build(project: &Project, opts: &BuildOptions) -> Result<i32> {
         // variant's binaries; index them again in case they changed behind our back.
         outputs = known_binaries(project, &revision, &spec.name);
     }
-    let summary = record_build(project, &spec, &revision, &tc, &outputs)?;
+    let summary = record_build(project, &spec, &revision, &tc, &outputs, &flags)?;
     print!("{summary}");
+    if other_flags {
+        println!(
+            "note: abyss adds other flags to this variant than when it was last built ({flags}). The build system \
+             does not know: what it did not compile again keeps the old ones. To apply them everywhere, \
+             `abyss clean -V {}` and build again.",
+            spec.name
+        );
+    }
     if !relinked && code == 0 {
         if outputs.is_empty() {
             println!(
@@ -251,12 +422,19 @@ fn linked_outputs(links: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Index binaries and fragments of one variant and describe the result.
-pub fn record_build(project: &Project, spec: &VariantSpec, revision: &str, tc: &Toolchain, outputs: &[PathBuf]) -> Result<String> {
+/// Index binaries and fragments of one variant and describe the result. `flags` are the
+/// ones abyss added to the compiles.
+pub fn record_build(
+    project: &Project,
+    spec: &VariantSpec,
+    revision: &str,
+    tc: &Toolchain,
+    outputs: &[PathBuf],
+    flags: &str,
+) -> Result<String> {
     let db = project.open_db()?;
     let revision_id = db.ensure_revision(revision)?;
-    let flags = variant_compile_flags(spec).join(" ");
-    let variant_id = db.ensure_variant(revision_id, &spec.name, spec.kind.name(), spec.target.name(), &flags)?;
+    let variant_id = db.ensure_variant(revision_id, &spec.name, spec.kind.name(), spec.target.name(), flags)?;
     let mut text = format!("abyss: revision {revision}, variant {} (clang {})\n", spec.name, tc.version);
     for path in outputs {
         match abyss_index::index_binary(&db, Some(variant_id), path) {
@@ -407,9 +585,10 @@ pub fn cmd_cc(mode: &str, args: &[String]) -> Result<i32> {
     let fragments = if probe { None } else { env("ABYSS_FRAGMENT_DIR").map(PathBuf::from) };
     let plugin = if probe { None } else { env("ABYSS_PLUGIN") };
 
+    let checks: Vec<String> = env("ABYSS_CHECKS").map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default();
     let mut extra: Vec<String> = targets.clone();
     if compiles {
-        let mut flags = variant_compile_flags(&spec);
+        let mut flags = variant_compile_flags(&spec, &checks, Some(args));
         flags.retain(|f| f != "-fsave-optimization-record");
         extra.extend(flags);
         if let Some(plugin) = &plugin {
@@ -434,7 +613,18 @@ pub fn cmd_cc(mode: &str, args: &[String]) -> Result<i32> {
     if links {
         extra.push("-Wl,--build-id".into());
         match spec.kind {
-            Kind::Asan => extra.push("-fsanitize=address,undefined".into()),
+            Kind::Asan => {
+                // A command that also compiles has the flag already, from above.
+                if !compiles {
+                    extra.extend(asan_flags(&asan_sanitizers(&checks, Some(args)), &checks, false));
+                }
+                // C++ objects with the `vptr` check need a part of the runtime that clang
+                // leaves out of a link through the C driver. Such a link names the C++
+                // library itself; a C program must not get that part, which needs it.
+                if mode != "c++" && !args.iter().any(|a| a == "-shared") && names_cxx_library(args) {
+                    extra.push("-fsanitize-link-c++-runtime".into());
+                }
+            }
             Kind::Tsan => extra.push("-fsanitize=thread".into()),
             Kind::Cov => extra.push("-fprofile-instr-generate".into()),
             Kind::Lto => {
@@ -579,5 +769,80 @@ mod tests {
 
         let so = classify(&v(&["-shared", "x.o", "libz.so.1", "-o", "liby.so"]));
         assert!(so.has_link_inputs);
+    }
+
+    #[test]
+    fn checks_are_given_by_name() {
+        assert!(parse_checks(&[]).unwrap().is_empty());
+        // In the order abyss lists them, each once, however they were given.
+        let got = parse_checks(&v(&["implicit-conversion,vptr", " pointer-compare ", "vptr"])).unwrap();
+        assert_eq!(got, ["vptr", "pointer-compare", "implicit-conversion"]);
+        let error = parse_checks(&v(&["memory"])).unwrap_err().to_string();
+        assert!(error.contains("unknown check `memory`") && error.contains("float-divide-by-zero"), "{error}");
+        // Every check on request is either a name for -fsanitize= or has a flag of its own.
+        for (name, _) in CHECKS {
+            assert!(ASAN_ON_REQUEST.contains(&name) || ["vptr", "auto-var-init"].contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_asan_variant_checks_more_than_address_and_undefined() {
+        let asan = VariantSpec::parse_on("asan", Some(Target::X86_64)).unwrap();
+        assert_eq!(
+            variant_compile_flags(&asan, &[], None),
+            [
+                "-g",
+                "-fno-omit-frame-pointer",
+                "-fstack-size-section",
+                "-fsanitize=address,undefined,local-bounds,nullability,vptr",
+                "-fno-sanitize-trap=local-bounds",
+                "-fsanitize-recover=local-bounds",
+                "-fno-optimize-sibling-calls",
+            ]
+        );
+        let asked = v(&["pointer-compare", "float-divide-by-zero", "auto-var-init"]);
+        let flags = variant_compile_flags(&asan, &asked, None);
+        let names = "-fsanitize=address,undefined,local-bounds,nullability,vptr,pointer-compare,float-divide-by-zero";
+        assert!(flags.iter().any(|f| f == names), "{flags:?}");
+        assert_eq!(flags.last().map(String::as_str), Some("-ftrivial-auto-var-init=pattern"));
+        // The other variants are what they were.
+        let tsan = VariantSpec::parse_on("tsan", Some(Target::X86_64)).unwrap();
+        assert_eq!(variant_compile_flags(&tsan, &[], None).last().map(String::as_str), Some("-fsanitize=thread"));
+    }
+
+    #[test]
+    fn the_type_check_of_objects_is_left_out_where_it_cannot_work() {
+        let names = |checks: &[&str], args: &[&str]| asan_sanitizers(&v(checks), Some(&v(args))).join(",");
+        let all = "address,undefined,local-bounds,nullability,vptr";
+        let without = "address,undefined,local-bounds,nullability";
+        assert_eq!(names(&[], &["-O2", "-c", "a.cc"]), all);
+        // clang refuses the check without run-time type information; the last flag decides.
+        assert_eq!(names(&[], &["-fno-rtti", "-c", "a.cc"]), without);
+        assert_eq!(names(&[], &["-fno-rtti", "-frtti", "-c", "a.cc"]), all);
+        assert_eq!(names(&["vptr"], &["-fno-rtti", "-c", "a.cc"]), without);
+        // Code for a shared library gets it only when it is asked for by name.
+        assert_eq!(names(&[], &["-fPIC", "-c", "a.cc"]), without);
+        assert_eq!(names(&[], &["-shared", "a.o", "-o", "liba.so"]), without);
+        assert_eq!(names(&[], &["-fPIC", "-fPIE", "-c", "a.cc"]), all);
+        assert_eq!(names(&["vptr"], &["-fPIC", "-c", "a.cc"]), all);
+        // What the project switches off stays off; the variant itself does not.
+        assert_eq!(names(&[], &["-fno-sanitize=vptr,local-bounds", "-c", "a.cc"]), "address,undefined,nullability");
+        assert_eq!(names(&[], &["-fno-sanitize=address,undefined", "-c", "a.c"]), all);
+        // Without its own check, nothing is said about how local-bounds reports.
+        let flags = asan_flags(&v(&["address", "undefined"]), &[], true);
+        assert_eq!(flags, ["-fsanitize=address,undefined", "-fno-optimize-sibling-calls"]);
+        assert_eq!(asan_flags(&v(&["address", "undefined", "vptr"]), &[], false), ["-fsanitize=address,undefined,vptr"]);
+    }
+
+    #[test]
+    fn a_link_that_names_the_cxx_library_is_recognized() {
+        assert!(names_cxx_library(&v(&["main.o", "libfoo.a", "-lstdc++", "-o", "prog"])));
+        assert!(names_cxx_library(&v(&["main.o", "-l", "c++", "-lc++abi"])));
+        assert!(names_cxx_library(&v(&["main.o", "-l:libstdc++.a"])));
+        assert!(names_cxx_library(&v(&["main.o", "/usr/lib/libstdc++.so.6"])));
+        assert!(names_cxx_library(&v(&["main.o", "-lsupc++"])));
+        assert!(!names_cxx_library(&v(&["main.o", "-lm", "-lc", "-lcrypto", "-o", "prog"])));
+        assert!(!names_cxx_library(&v(&["main.o", "-L/opt/libc++/lib", "-o", "c++-prog"])));
+        assert!(!names_cxx_library(&v(&["main.o", "-l:libm.a", "libcxxrt-user.a"])));
     }
 }

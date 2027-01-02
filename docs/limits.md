@@ -39,6 +39,32 @@ tool at the moment they matter; they are collected here so they can be read in a
 - UBSan findings get the local variables of the faulting frame for the first 20 reports
   of a run only.
 
+## Checks of the asan variant
+
+- The type check of C++ objects (`vptr`) is left out of code compiled with `-fno-rtti`,
+  where clang refuses it, and of code compiled for a shared library (`-fPIC`): the check
+  needs a part of the sanitizer runtime that only a program linked as C++ has, and a
+  library can be loaded by a program that is not. `--check vptr` puts it into
+  shared-library code as well. A program that loads such a library then has to be linked
+  by the C++ driver, or name the C++ library on its link line (`-lstdc++`); another one
+  does not link.
+- `local-bounds` knows the size of an object only where the compiler does: a local
+  array, a global, memory from `malloc` in the same function. Through a pointer that
+  came from elsewhere it checks nothing; that is AddressSanitizer's part. A defect both
+  of them see is two findings.
+- A global object used before it is initialised ends the run there, before `main`:
+  AddressSanitizer stops at its first report. To run past it:
+  `--env ASAN_OPTIONS=check_initialization_order=0`.
+- The checks a build has to be asked for report correct code too: a pointer compared
+  with the bounds of a buffer it does not point into, arithmetic that wraps on purpose.
+  Their findings say what happened, not that it is wrong.
+- `auto-var-init` reports nothing. It makes a program with an uninitialised pointer or
+  index fail where it would have worked by chance; a number that was never set is only
+  a different number.
+- Checks go into what is compiled, not into what is already built: after a change of
+  `--check`, or of abyss itself, what the build system does not compile again keeps
+  the flags it was built with.
+
 ## Coverage
 
 - Coverage comes only from runs of a `cov` variant, which is compiled with counters in

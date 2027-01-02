@@ -116,7 +116,23 @@ fn is_runtime_frame(f: &SanFrame) -> bool {
         || func.starts_with("__tsan")
 }
 
+/// True for a frame of the runtime's own machinery, as opposed to one of its stand-ins
+/// for a library function, which the program calls (`malloc`, `strdup`).
+fn is_runtime_internal(f: &SanFrame) -> bool {
+    let func = f.function.as_deref().unwrap_or("");
+    let file = f.file.as_deref().unwrap_or("");
+    ["__sanitizer::", "__asan::", "__ubsan::", "__lsan::", "__tsan::"].iter().any(|ns| func.starts_with(ns))
+        || file.contains("/sanitizer_common/sanitizer_symbolizer")
+}
+
 impl Report {
+    /// Memory the sanitizer runtime allocated for itself and kept: to print the name of
+    /// a C++ type it has the C++ library demangle it, and that library allocates with
+    /// the program's `malloc`. It is not a leak of the program.
+    fn is_leak_of_the_runtime(&self) -> bool {
+        self.facet == "leak" && self.stacks.iter().any(|(_, frames)| frames.iter().any(is_runtime_internal))
+    }
+
     /// The frame a reader should look at first: the innermost frame of the first stack
     /// that is in the program rather than in the sanitizer runtime.
     pub fn primary(&self) -> Option<&SanFrame> {
@@ -328,6 +344,7 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
     for report in &mut out {
         report.stacks.retain(|(_, frames)| !frames.is_empty());
     }
+    out.retain(|report| !report.is_leak_of_the_runtime());
     out
 }
 
@@ -463,6 +480,36 @@ SUMMARY: AddressSanitizer: 115 byte(s) leaked in 4 allocation(s).
         // A leak is a warning, and the same leak is the same finding however much leaked.
         let f = reports[0].clone().into_finding(None, None);
         assert_eq!((f.severity.as_str(), f.function.as_deref(), f.line), ("warning", Some("dup_label"), Some(5)));
+    }
+
+    #[test]
+    fn what_the_runtime_keeps_for_itself_is_not_a_leak_of_the_program() {
+        // After a report about a C++ type, the runtime has had its name demangled.
+        let text = "==1==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 12 byte(s) in 6 object(s) allocated from:
+    #0 0x555555631e11 in realloc /llvm-project/compiler-rt/lib/asan/asan_malloc_linux.cpp:82:3
+    #1 0x7ffff7cb82ab  (/usr/lib/libstdc++.so.6+0xb82ab)
+    #2 0x7ffff7cc544f in __cxa_demangle (/usr/lib/libstdc++.so.6+0xc544f)
+    #3 0x555555664604 in DemangleCXXABI /llvm-project/compiler-rt/lib/sanitizer_common/sanitizer_symbolizer_posix_libcdep.cpp:58:20
+    #4 0x555555664604 in __sanitizer::Symbolizer::PlatformDemangle(char const*) /llvm-project/compiler-rt/lib/sanitizer_common/sanitizer_symbolizer_posix_libcdep.cpp:431:10
+
+Direct leak of 8 byte(s) in 1 object(s) allocated from:
+    #0 0x5555556319b4 in malloc /llvm-project/compiler-rt/lib/asan/asan_malloc_linux.cpp:67:3
+    #1 0x7ffff7a91e2a in strdup (/usr/lib/libc.so.6+0x91e2a)
+    #2 0x555555673f3f in keep_name /home/u/p/names.cc:9:12
+
+SUMMARY: AddressSanitizer: 20 byte(s) leaked in 7 allocation(s).
+";
+        let reports = parse_reports(text);
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].primary().unwrap().function.as_deref(), Some("keep_name"));
+        // Without function names the file still says whose memory it is.
+        let text = "Direct leak of 12 byte(s) in 6 object(s) allocated from:
+    #0 0x555555631e11  (/p/prog+0xdde11)
+    #1 0x555555664604  /llvm-project/compiler-rt/lib/sanitizer_common/sanitizer_symbolizer_posix_libcdep.cpp:431:10
+";
+        assert!(parse_reports(text).is_empty());
     }
 
     #[test]

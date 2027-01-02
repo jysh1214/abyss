@@ -133,6 +133,44 @@ Every run is kept. `abyss runs` lists them, `abyss runs show <id>` shows one (ou
 findings, probes, loaded libraries), and `abyss findings` merges what all variants and
 runs found: the same defect reported by several of them is one row.
 
+## What the asan variant checks
+
+The variant is AddressSanitizer with UBSan's `undefined` checks and the leak check at
+exit. Every build of it also has these:
+
+| Check | Reports |
+|---|---|
+| `local-bounds` | An access outside an object whose size the compiler knows, also one that lands inside the object next to it, where AddressSanitizer sees nothing wrong |
+| `nullability` | A null pointer where the code says `_Nonnull` |
+| `vptr` | A C++ object used as a type it is not, a wrong downcast for example |
+| order of initialisation | A global object of another source file used before its initialiser has run |
+
+Further checks are there for the asking. They are not on by themselves because they
+also report code that is correct, or because they change what the program does:
+
+```sh
+abyss build -V asan --check pointer-compare,pointer-subtract -- make BUILD={build}
+```
+
+| `--check` | Reports | Why it has to be asked for |
+|---|---|---|
+| `vptr` | The type check of C++ objects, also in code built for a shared library (`-fPIC`) | A program that loads such a library has to be linked as a C++ program |
+| `pointer-compare`, `pointer-subtract` | Comparing or subtracting two pointers that point into different objects | "Does this pointer point into my buffer?" is written that way |
+| `float-divide-by-zero` | A floating-point division by zero | Some code means to get infinity |
+| `unsigned-integer-overflow` | Unsigned arithmetic that wraps around | Hashes and checksums wrap on purpose |
+| `implicit-conversion` | A conversion nobody wrote that loses bits or changes the sign | Common in code that is correct |
+| `auto-var-init` | Nothing by itself: local variables that are not initialised get a fixed pattern, so that a pointer or an index among them fails instead of working by chance | It changes what the program does |
+
+- `--check` can be repeated or given a comma-separated list, and holds for that build.
+  `abyss status` shows the flags of each variant's last build.
+- A build system does not see that the flags behind the compiler wrapper changed: what
+  it does not compile again keeps the old ones, and abyss says so. `abyss clean -V asan`
+  and a new build apply them to everything.
+- A check that the project's own flags switch off (`-fno-sanitize=vptr`) stays off.
+- One run can be told otherwise through the sanitizer's own options, which come after
+  the ones abyss sets:
+  `abyss run -V asan --env ASAN_OPTIONS=check_initialization_order=0 -- app`.
+
 ## Long-running programs (daemons, servers)
 
 A program that does not end by itself is started, used for a while, and then asked to
